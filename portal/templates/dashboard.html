@@ -74,7 +74,7 @@
       <input type="text" name="q" value="{{ q }}" placeholder="Search title or company" style="width:200px">
       <select name="status" style="width:160px">
         <option value="">All statuses</option>
-        {% for s in ['Shortlisted','Applied','Under Scrutiny','Rejected','Withdrawn','Expired','Company Full','Deadline Passed'] %}
+        {% for s in ['Shortlisted','Ready to Apply','Applied','Under Scrutiny','Rejected','Withdrawn','Expired','Company Full','Deadline Passed'] %}
         <option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s }}</option>
         {% endfor %}
       </select>
@@ -89,9 +89,19 @@
         <tr>
           <td>
             {% set st = a.status %}
-            <span class="badge {% if st=='Shortlisted' %}b-shortlisted{% elif st=='Applied' %}b-applied{% elif st=='Rejected' %}b-rejected{% elif st=='Under Scrutiny' %}b-under{% else %}b-muted{% endif %}">{{ st }}</span>
+            <span class="badge {% if st=='Shortlisted' %}b-shortlisted{% elif st=='Ready to Apply' %}b-applied{% elif st=='Applied' %}b-applied{% elif st=='Rejected' %}b-rejected{% elif st=='Under Scrutiny' %}b-under{% else %}b-muted{% endif %}">{{ st }}</span>
           </td>
-          <td><strong>{{ a.title }}</strong>{% if a.notes %}<div class="muted" style="font-size:12px">{{ a.notes[:120] }}</div>{% endif %}</td>
+          <td>
+            <strong>{{ a.title }}</strong>
+            {% if a.notes and a.notes.startswith('https://') %}
+              <div><a href="{{ a.notes }}" target="_blank" rel="noopener noreferrer" style="font-size:12px">Open on VTU InternYet ↗</a></div>
+            {% elif a.notes %}
+              <div class="muted" style="font-size:12px">{{ a.notes[:120] }}</div>
+            {% endif %}
+            {% if a.recruiter_message %}
+              <button class="btn btn-soft" type="button" style="padding:3px 8px;font-size:11px;margin-top:4px" data-msg="{{ a.recruiter_message }}" onclick="navigator.clipboard.writeText(this.dataset.msg);this.textContent='Copied!';setTimeout(()=>this.textContent='Copy Message',1500)">Copy Message</button>
+            {% endif %}
+          </td>
           <td>{{ a.company }}</td>
           <td>{{ a.internship_type }}</td>
           <td>{{ a.stipend or '—' }}</td>

@@ -243,21 +243,33 @@ def _login_vtu(session, email, password):
     return None, last_err
 
 
-def _fetch_internships(session, internship_type):
-    urls = (
-        f"{API_BASE}/api/v2/student/internships?internshipType={internship_type}&limit=100",
-        f"{API_BASE}/api/v2/student/internship/internships?internshipType={internship_type}&limit=100",
-    )
-    for url in urls:
+def _fetch_internships(session, internship_type, max_pages=4):
+    """Fetch live public listings from VTU InternYet using the verified v2 endpoint."""
+    collected = []
+    for page in range(1, max_pages + 1):
+        url = f"{API_BASE}/api/v2/internships?internship_type={internship_type}&sort_by=latest&page={page}"
         try:
             resp = session.get(url, timeout=20)
-            if resp.status_code == 200:
-                items = _extract_list(resp.json())
-                if items is not None:
-                    return items, ""
-        except (requests.RequestException, ValueError):
-            continue
-    return [], f"Unable to fetch {internship_type} listings from VTU API."
+            if resp.status_code == 429:
+                return collected, "Rate-limited by VTU API (HTTP 429)."
+            if resp.status_code != 200:
+                if page == 1:
+                    return [], f"VTU catalog returned HTTP {resp.status_code}."
+                break
+            payload = resp.json()
+            items = _extract_list(payload)
+            if not items:
+                break
+            collected.extend(items)
+            meta = (payload.get("meta") or {}).get("pagination") or {}
+            if not meta.get("has_more"):
+                break
+            time.sleep(0.25)
+        except (requests.RequestException, ValueError) as exc:
+            if page == 1:
+                return [], f"Unable to reach VTU catalog: {exc}"
+            break
+    return collected, ""
 
 
 def _submit_application(session, item, message):
@@ -297,12 +309,15 @@ def _submit_application(session, item, message):
     return "Error", f"HTTP {code}: {msg}", False
 
 
-def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, max_apply=15, api_session=None):
-    """Execute one isolated check-and-apply run for a single user.
+def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, max_apply=25, api_session=None):
+    """Discover live matching VTU internships & prepare tailored recruiter messages.
 
-    Strict isolation:
-    - Reads/writes ONLY rows belonging to `user_id`.
-    - Google Sheets sync runs ONLY when `user["is_owner"] == 1` and `not dry_run`.
+    VTU InternYet protects `/api/v2/auth/login` with Cloudflare Turnstile and
+    `POST /api/v2/student/internship/applications` with browser-bound ES256
+    `X-Session-Proof`, so headless cloud servers cannot bypass those gates.
+    Instead, this syncs live public listings (`GET /api/v2/internships`),
+    filters strictly by each user's department + Free/Stipend rules + history,
+    and saves tailored messages ready for 1-click browser submission.
     """
     user = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     if not user:
@@ -317,7 +332,7 @@ def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, m
             "skipped": 0,
             "full": 0,
             "errors": 0,
-            "summary": "Payment required: activate ₹99 one-time Lifetime Access before starting live applications.",
+            "summary": "Payment required: activate ₹99 one-time Lifetime Access before starting live sync.",
         }
 
     started_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -348,16 +363,9 @@ def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, m
             "summary": summary,
         }
 
-    vtu_email = (user["vtu_email"] or "").strip()
-    vtu_password = decrypt_secret(user["vtu_password_enc"])
-    if not vtu_email or not vtu_password:
-        return _finish("failed", "Missing VTU InternYet email or password in Settings.")
-
     session = api_session or requests.Session()
     session.headers.setdefault("Accept", "application/json")
-    token, login_err = _login_vtu(session, vtu_email, vtu_password)
-    if not token:
-        return _finish("failed", login_err, errors=1)
+    session.headers.setdefault("User-Agent", "Mozilla/5.0")
 
     existing_rows = conn.execute(
         "SELECT internship_key, status FROM applications WHERE user_id=?", (user_id,)
@@ -370,15 +378,22 @@ def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, m
         fetch_types.append("Paid")
 
     catalog = []
+    fetch_errors = []
     for ftype in fetch_types:
-        items, _err = _fetch_internships(session, ftype)
+        items, err = _fetch_internships(session, ftype)
+        if err:
+            fetch_errors.append(err)
         catalog.extend(items)
 
-    checked = applied = skipped = full = errors = 0
+    if not catalog and fetch_errors:
+        return _finish("failed", " | ".join(fetch_errors), errors=len(fetch_errors))
+
+    checked = matched_new = skipped = full = errors = 0
     today = date.today().isoformat()
+    skip_all = SKIP_STATUSES | {"Ready to Apply"}
 
     for item in catalog:
-        title = str(item.get("title") or item.get("role") or "").strip()
+        title = str(item.get("title") or item.get("role") or item.get("name") or "").strip()
         raw_comp = item.get("company")
         company = str(
             item.get("companyName")
@@ -391,6 +406,10 @@ def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, m
         fee = _item_fee(item)
         itype = _item_type(item)
         stipend = str(item.get("stipend") or "").strip()
+        if stipend in ("0", "None", "null"):
+            stipend = ""
+        slug = str(item.get("slug") or "").strip()
+        link = f"https://vtu.internyet.in/internships/{slug}" if slug else "https://vtu.internyet.in/internships"
 
         if itype.casefold() not in allowed or (fee and "paid" not in allowed):
             skipped += 1
@@ -400,49 +419,47 @@ def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, m
             continue
 
         key = normalize_key(title, company)
-        if seen_keys.get(key) in SKIP_STATUSES:
+        if seen_keys.get(key) in skip_all:
             skipped += 1
             continue
 
         checked += 1
-        message = tailor_recruiter_message(user["full_name"] or user["username"], user["department"], user["resume_text"], title, company)
         if dry_run:
             skipped += 1
             continue
 
-        if applied >= max_apply:
+        if matched_new >= max_apply:
             break
 
-        status, note, fatal = _submit_application(session, item, message)
-        seen_keys[key] = status
+        message = tailor_recruiter_message(
+            user["full_name"] or user["username"], user["department"], user["resume_text"], title, company
+        )
+        seen_keys[key] = "Ready to Apply"
         conn.execute(
             """INSERT OR REPLACE INTO applications
                (user_id, internship_key, category, status, source, title, company,
                 internship_type, stipend, fee, applied_date, recruiter_message, notes)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
-                user_id, key, "APPLICATION", status, f"Auto-Portal ({trigger_type})",
-                title, company, itype, stipend, fee, today, message, note,
+                user_id, key, "DISCOVERED", "Ready to Apply", f"Live Sync ({trigger_type})",
+                title, company, itype, stipend, fee, today, message, link,
             ),
         )
         conn.commit()
-
-        if status == "Applied":
-            applied += 1
-        elif status in ("Company Full", "Deadline Passed", "Under Scrutiny"):
-            full += 1
-        else:
-            errors += 1
-        if fatal:
-            summary = f"Stopped early: {note}. Applied={applied}, Full/Closed={full}, Skipped={skipped}."
-            return _finish("stopped", summary, checked, applied, skipped, full, errors)
-        time.sleep(0.4)
+        matched_new += 1
 
     sheet_note = ""
     if not dry_run and user["is_owner"]:
         ok, msg = sync_owner_sheet(conn, user_id)
         sheet_note = f" | Sheet: {msg}"
 
-    mode_label = "Dry run" if dry_run else "Run complete"
-    summary = f"{mode_label}: checked={checked}, applied={applied}, full/closed={full}, skipped={skipped}, errors={errors}.{sheet_note}"
-    return _finish("dry_run" if dry_run else "completed", summary, checked, applied, skipped, full, errors)
+    mode_label = "Dry run" if dry_run else "Live sync complete"
+    if dry_run:
+        summary = f"{mode_label}: scanned {len(catalog)} live VTU listings, found {checked} new matching roles for {user['department']} (skipped={skipped})."
+    else:
+        summary = (
+            f"{mode_label}: scanned {len(catalog)} live VTU listings, saved {matched_new} new matching roles "
+            f"with tailored messages (skipped={skipped}). VTU requires browser Turnstile/session proof for final Submit — "
+            f"open any row to paste & submit.{sheet_note}"
+        )
+    return _finish("dry_run" if dry_run else "completed", summary, checked, matched_new, skipped, full, errors)

@@ -115,55 +115,42 @@ class PortalTests(unittest.TestCase):
         fake_session = MagicMock()
         fake_session.headers = {}
 
-        def fake_post(url, json=None, timeout=20):
-            resp = MagicMock()
-            if "login" in url:
-                resp.status_code = 200
-                resp.text = "{}"
-                resp.json.return_value = {"token": "tok123"}
-            else:
-                iid = (json or {}).get("internshipId")
-                if iid == 1:
-                    resp.status_code = 201
-                    resp.json.return_value = {"message": "Applied OK"}
-                elif iid == 2:
-                    resp.status_code = 403
-                    resp.json.return_value = {"message": "Under scrutiny"}
-                else:
-                    resp.status_code = 400
-                    resp.json.return_value = {"code": "MAX_APPLICATION_LIMIT_REACHED", "message": "Max limit"}
-            return resp
-
         def fake_get(url, timeout=20):
             resp = MagicMock()
             resp.status_code = 200
-            if "Stipend" in url:
-                resp.json.return_value = {"data": [
-                    {"id": 1, "title": "Python Backend Intern", "companyName": "OpenTech", "internshipType": "Stipend", "stipend": "10000"},
-                    {"id": 2, "title": "AI Intern", "companyName": "ScrutinyCo", "internshipType": "Stipend", "stipend": "8000"},
-                    {"id": 9, "title": "Civil Site Intern", "companyName": "BuildCo", "internshipType": "Stipend", "stipend": "5000"},
-                ]}
+            if "internship_type=Stipend" in url:
+                resp.json.return_value = {
+                    "data": [
+                        {"id": 1, "title": "Python Backend Intern", "slug": "python-backend-1", "company": "OpenTech", "type": "Stipend", "stipend": "10000", "fee": 0},
+                        {"id": 9, "title": "Civil Site Intern", "slug": "civil-site-9", "company": "BuildCo", "type": "Stipend", "stipend": "5000", "fee": 0},
+                    ],
+                    "meta": {"pagination": {"has_more": False}},
+                }
             else:
-                resp.json.return_value = {"data": [
-                    {"id": 3, "title": "ML Intern", "companyName": "FullCo", "internshipType": "Free"},
-                    {"id": 4, "title": "Paid Bootcamp", "companyName": "FeeCo", "internshipType": "Free", "fee": "4999"},
-                ]}
+                resp.json.return_value = {
+                    "data": [
+                        {"id": 3, "title": "ML Intern", "slug": "ml-intern-3", "company": "FreeMLCo", "type": "Free", "fee": 0},
+                        {"id": 4, "title": "Paid Bootcamp", "slug": "paid-boot-4", "company": "FeeCo", "type": "Free", "fee": 4999},
+                    ],
+                    "meta": {"pagination": {"has_more": False}},
+                }
             return resp
 
-        fake_session.post.side_effect = fake_post
         fake_session.get.side_effect = fake_get
 
         with self.app.app_context(), patch("portal.vtu_client.time.sleep"):
             conn = get_db()
             res = run_user_apply_job(conn, 1, trigger_type="manual", api_session=fake_session)
-            self.assertEqual(res["applied"], 1)
-            self.assertEqual(res["full"], 2)  # Under Scrutiny + Company Full
-            statuses = {r["company"]: r["status"] for r in conn.execute("SELECT company, status FROM applications WHERE user_id=1").fetchall()}
-            self.assertEqual(statuses["OpenTech"], "Applied")
-            self.assertEqual(statuses["ScrutinyCo"], "Under Scrutiny")
-            self.assertEqual(statuses["FullCo"], "Company Full")
+            self.assertEqual(res["applied"], 2)
+            rows = conn.execute("SELECT company, status, recruiter_message, notes FROM applications WHERE user_id=1").fetchall()
+            statuses = {r["company"]: r["status"] for r in rows}
+            self.assertEqual(statuses["OpenTech"], "Ready to Apply")
+            self.assertEqual(statuses["FreeMLCo"], "Ready to Apply")
             self.assertNotIn("BuildCo", statuses)
             self.assertNotIn("FeeCo", statuses)
+            for r in rows:
+                self.assertIn("https://vtu.internyet.in/internships/", r["notes"])
+                self.assertTrue(r["recruiter_message"])
 
     def test_payment_gate_razorpay_hmac_and_upi_approval(self):
         import hashlib
