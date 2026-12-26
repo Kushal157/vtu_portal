@@ -10,16 +10,18 @@ const metaEl = document.getElementById("itemMeta");
 const msgEl = document.getElementById("itemMsg");
 
 let queue = [];
+let lockedVtuEmail = "";
 
 function cleanBase(url) {
   return (url || "https://vtu-portal-fbkp.onrender.com").trim().replace(/\/+$/, "");
 }
 
-function authHeaders(apiToken, accountUid, json = false) {
+function authHeaders(apiToken, accountUid, json = false, vtuEmail = "") {
   const h = {
     Authorization: `Bearer ${apiToken}`,
     "X-Account-ID": (accountUid || "").trim().toUpperCase(),
   };
+  if (vtuEmail) h["X-VTU-Email"] = vtuEmail.trim().toLowerCase();
   if (json) h["Content-Type"] = "application/json";
   return h;
 }
@@ -77,6 +79,7 @@ async function loadQueue() {
       return;
     }
     queue = data.queue || [];
+    lockedVtuEmail = (data.vtu_email || "").trim().toLowerCase();
     const dept = data.department || "your department";
     statusEl.textContent = queue.length
       ? `Verified ${data.account_uid} (${dept}) — ${queue.length} Ready to Apply match(es).`
@@ -96,7 +99,7 @@ async function markCurrent(newStatus) {
   try {
     const res = await fetch(`${cleanBase(baseUrl)}/api/me/queue/${item.id}/mark`, {
       method: "POST",
-      headers: authHeaders(apiToken, accountUid, true),
+      headers: authHeaders(apiToken, accountUid, true, lockedVtuEmail),
       body: JSON.stringify({ status: newStatus }),
     });
     if (!res.ok) {
@@ -169,9 +172,17 @@ async function syncAppliedList() {
       return;
     }
     statusEl.textContent = `Syncing ${collected.length} application(s) to your dashboard...`;
+    let detectedVtu = lockedVtuEmail;
+    try {
+      const tabs = await chrome.tabs.query({ url: "https://vtu.internyet.in/*" });
+      if (tabs.length) {
+        const emailRes = await chrome.tabs.sendMessage(tabs[0].id, { type: "GET_VTU_EMAIL" });
+        if (emailRes?.email) detectedVtu = emailRes.email.trim().toLowerCase();
+      }
+    } catch (_) {}
     const syncRes = await fetch(`${baseUrl}/api/me/sync-applied`, {
       method: "POST",
-      headers: authHeaders(apiToken, accountUid, true),
+      headers: authHeaders(apiToken, accountUid, true, detectedVtu),
       body: JSON.stringify({ applications: collected }),
     });
     const syncData = await syncRes.json().catch(() => ({}));
@@ -195,7 +206,7 @@ autoBtn.addEventListener("click", async () => {
   const apiToken = apiTokenEl.value.trim();
   await chrome.runtime.sendMessage({
     type: "START_AUTO_APPLY",
-    payload: { baseUrl, accountUid, apiToken, queue },
+    payload: { baseUrl, accountUid, apiToken, lockedVtuEmail, queue },
   });
   autoBtn.style.display = "none";
   stopBtn.style.display = "block";

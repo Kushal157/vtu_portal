@@ -333,10 +333,24 @@ class PortalTests(unittest.TestCase):
         )
         self.assertEqual(tampered.status_code, 403)
 
-        # Matching X-Account-ID succeeds and sync-applied stores rows
-        ok_sync = self.client.post(
+        # Mismatched or missing X-VTU-Email is rejected with 403 once vtu_email is locked
+        wrong_vtu = self.client.post(
+            "/api/me/sync-applied",
+            headers={"Authorization": f"Bearer {owner_tok}", "X-Account-ID": owner_uid, "X-VTU-Email": "other.friend@vtu.ac.in"},
+            json={"applications": [{"title": "Python Intern", "company": "TestCorp", "status": "Applied"}]},
+        )
+        self.assertEqual(wrong_vtu.status_code, 403)
+        missing_vtu = self.client.post(
             "/api/me/sync-applied",
             headers={"Authorization": f"Bearer {owner_tok}", "X-Account-ID": owner_uid},
+            json={"applications": [{"title": "Python Intern", "company": "TestCorp", "status": "Applied"}]},
+        )
+        self.assertEqual(missing_vtu.status_code, 403)
+
+        # Matching X-Account-ID + X-VTU-Email succeeds and sync-applied stores rows
+        ok_sync = self.client.post(
+            "/api/me/sync-applied",
+            headers={"Authorization": f"Bearer {owner_tok}", "X-Account-ID": owner_uid, "X-VTU-Email": "student1@vtu.ac.in"},
             json={"applications": [
                 {"title": "Python Intern", "company": "TestCorp", "status": "Applied", "internship_type": "Free", "applied_date": "2026-12-26"}
             ]},

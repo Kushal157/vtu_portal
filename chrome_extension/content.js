@@ -39,6 +39,27 @@
     return (document.body?.innerText || "").toLowerCase();
   }
 
+  function detectVtuEmail() {
+    const emailRe = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
+    const vtuRe = /[a-z0-9._%+-]+@vtu\.ac\.in/i;
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      try {
+        for (let i = 0; i < store.length; i++) {
+          const k = store.key(i) || "";
+          const v = store.getItem(k) || "";
+          const vtuMatch = v.match(vtuRe);
+          if (vtuMatch) return vtuMatch[0].toLowerCase();
+          if (/user|auth|student|profile|session/i.test(k)) {
+            const anyMatch = v.match(emailRe);
+            if (anyMatch) return anyMatch[0].toLowerCase();
+          }
+        }
+      } catch (_) {}
+    }
+    const domVtu = (document.body?.innerText || "").match(vtuRe);
+    return domVtu ? domVtu[0].toLowerCase() : "";
+  }
+
   function findButton(labels) {
     const buttons = Array.from(document.querySelectorAll("button, a[role='button']"));
     for (const label of labels) {
@@ -170,7 +191,20 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type === "GET_VTU_EMAIL") {
+      sendResponse({ email: detectVtuEmail() });
+      return true;
+    }
     if (msg?.type === "RUN_PAGE_APPLY") {
+      const expected = (msg.expectedVtuEmail || "").trim().toLowerCase();
+      const detected = detectVtuEmail();
+      if (expected && detected && expected !== detected) {
+        sendResponse({
+          status: "VTU_EMAIL_MISMATCH",
+          note: `VTU account mismatch: logged in as ${detected}, but this ₹99 license is locked to ${expected}.`,
+        });
+        return true;
+      }
       runPageApply(msg.message).then(sendResponse);
       return true;
     }

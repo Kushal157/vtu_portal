@@ -34,18 +34,23 @@ function waitForTabLoad(tabId, timeoutMs = 20000) {
   });
 }
 
-async function markOnPortal(baseUrl, accountUid, apiToken, appId, status) {
+async function markOnPortal(baseUrl, accountUid, apiToken, vtuEmail, appId, status) {
   try {
-    await fetch(`${baseUrl}/api/me/queue/${appId}/mark`, {
+    const headers = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiToken}`,
+      "X-Account-ID": accountUid,
+    };
+    if (vtuEmail) headers["X-VTU-Email"] = vtuEmail;
+    const res = await fetch(`${baseUrl}/api/me/queue/${appId}/mark`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiToken}`,
-        "X-Account-ID": accountUid,
-      },
+      headers,
       body: JSON.stringify({ status }),
     });
-  } catch (_) {}
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
 }
 
 async function getOrCreateVtuTab() {
@@ -59,10 +64,21 @@ async function getOrCreateVtuTab() {
   return tab.id;
 }
 
-async function sendApplyCommand(tabId, message) {
+async function detectTabVtuEmail(tabId) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await chrome.tabs.sendMessage(tabId, { type: "GET_VTU_EMAIL" });
+      if (res?.email) return String(res.email).trim().toLowerCase();
+    } catch (_) {}
+    await sleep(500);
+  }
+  return "";
+}
+
+async function sendApplyCommand(tabId, message, expectedVtuEmail) {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      return await chrome.tabs.sendMessage(tabId, { type: "RUN_PAGE_APPLY", message });
+      return await chrome.tabs.sendMessage(tabId, { type: "RUN_PAGE_APPLY", message, expectedVtuEmail });
     } catch (_) {
       await sleep(700);
     }
@@ -70,11 +86,12 @@ async function sendApplyCommand(tabId, message) {
   return { status: "Error", note: "Extension content script did not respond on tab." };
 }
 
-async function runQueue({ baseUrl, accountUid, apiToken, queue }) {
+async function runQueue({ baseUrl, accountUid, apiToken, lockedVtuEmail, queue }) {
   stopRequested = false;
   let done = 0;
   let applied = 0;
   let skipped = 0;
+  const expectedVtu = (lockedVtuEmail || "").trim().toLowerCase();
 
   await setState({
     running: true,
@@ -83,10 +100,19 @@ async function runQueue({ baseUrl, accountUid, apiToken, queue }) {
     applied: 0,
     skipped: 0,
     currentTitle: queue[0]?.title || "",
-    lastNote: "Starting auto-apply in your logged-in VTU tab...",
+    lastNote: "Verifying your logged-in VTU account...",
   });
 
   const tabId = await getOrCreateVtuTab();
+  const activeVtuEmail = await detectTabVtuEmail(tabId);
+  if (expectedVtu && activeVtuEmail && activeVtuEmail !== expectedVtu) {
+    await setState({
+      running: false,
+      lastNote: `Stopped: Chrome is logged into ${activeVtuEmail}, but this ₹99 license is locked to ${expectedVtu}.`,
+    });
+    return;
+  }
+  const verifiedVtuEmail = activeVtuEmail || expectedVtu;
 
   for (const item of queue) {
     if (stopRequested) {
@@ -103,10 +129,10 @@ async function runQueue({ baseUrl, accountUid, apiToken, queue }) {
     await waitForTabLoad(tabId);
     await sleep(1100);
 
-    const res = await sendApplyCommand(tabId, item.message || "");
+    const res = await sendApplyCommand(tabId, item.message || "", verifiedVtuEmail);
     const st = res?.status || "Error";
 
-    if (st === "NOT_LOGGED_IN" || st === "RATE_LIMITED") {
+    if (st === "NOT_LOGGED_IN" || st === "RATE_LIMITED" || st === "VTU_EMAIL_MISMATCH") {
       await setState({ running: false, lastNote: res.note || "Stopped — please check your VTU session." });
       return;
     }
@@ -119,7 +145,7 @@ async function runQueue({ baseUrl, accountUid, apiToken, queue }) {
       : null;
 
     if (portalStatus) {
-      await markOnPortal(baseUrl, accountUid, apiToken, item.id, portalStatus);
+      await markOnPortal(baseUrl, accountUid, apiToken, verifiedVtuEmail, item.id, portalStatus);
       if (portalStatus === "Applied") applied++;
       else skipped++;
     } else {

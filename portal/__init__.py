@@ -577,9 +577,10 @@ def create_app(config=None):
             conn.commit()
         return tok
 
-    def _auth_api_user():
+    def _auth_api_user(require_vtu_match=False):
         auth_hdr = request.headers.get("Authorization", "").strip()
         ext_uid = request.headers.get("X-Account-ID", "").strip().upper()
+        ext_vtu_email = request.headers.get("X-VTU-Email", "").strip().lower()
         if auth_hdr.lower().startswith("bearer "):
             tok = auth_hdr[7:].strip()
             if tok:
@@ -590,6 +591,22 @@ def create_app(config=None):
                 expected_uid = ensure_account_uid(conn, user).upper()
                 if ext_uid and ext_uid != expected_uid:
                     return None, ("Account ID mismatch — possible tampering detected. Re-copy your ID & Token from Setup.", 403)
+                locked_vtu = (user["vtu_email"] or "").strip().lower()
+                if locked_vtu:
+                    if ext_vtu_email and ext_vtu_email != locked_vtu:
+                        return None, (f"VTU account mismatch — this ₹99 license is locked to {locked_vtu}.", 403)
+                    if require_vtu_match and not ext_vtu_email:
+                        return None, (f"VTU session email verification required (locked to {locked_vtu}).", 403)
+                elif ext_vtu_email:
+                    dup = conn.execute(
+                        "SELECT id FROM users WHERE LOWER(vtu_email)=? AND id<>?",
+                        (ext_vtu_email, user["id"]),
+                    ).fetchone()
+                    if dup:
+                        return None, ("This VTU email is already bound to another paid account (one account per student).", 403)
+                    conn.execute("UPDATE users SET vtu_email=? WHERE id=?", (ext_vtu_email, user["id"]))
+                    conn.commit()
+                    user = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
                 return user, None
         user = current_user()
         if not user:
@@ -600,7 +617,7 @@ def create_app(config=None):
     def _cors_for_extension(resp):
         if request.path.startswith("/api/me/queue") or request.path.startswith("/api/me/sync-applied"):
             resp.headers["Access-Control-Allow-Origin"] = "*"
-            resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Account-ID"
+            resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Account-ID, X-VTU-Email"
             resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         return resp
 
@@ -652,6 +669,7 @@ def create_app(config=None):
         return jsonify({
             "user": user["username"],
             "account_uid": account_uid,
+            "vtu_email": (user["vtu_email"] or "").strip().lower(),
             "department": user["department"],
             "internship_types": user["internship_types"],
             "has_resume": bool((user["resume_text"] or "").strip()),
@@ -663,7 +681,7 @@ def create_app(config=None):
     def api_mark_queue_item(app_id):
         if request.method == "OPTIONS":
             return ("", 204)
-        user, err = _auth_api_user()
+        user, err = _auth_api_user(require_vtu_match=True)
         if err:
             return jsonify({"error": err[0]}), err[1]
         if not (user["is_owner"] or user["is_paid"]):
@@ -690,7 +708,7 @@ def create_app(config=None):
         """Accept applied/history rows read from the user's OWN logged-in VTU tab and store them on their dashboard."""
         if request.method == "OPTIONS":
             return ("", 204)
-        user, err = _auth_api_user()
+        user, err = _auth_api_user(require_vtu_match=True)
         if err:
             return jsonify({"error": err[0]}), err[1]
         if not (user["is_owner"] or user["is_paid"]):
