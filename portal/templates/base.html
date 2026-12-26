@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}VTU Apply Portal{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('home') }}">VTU Apply Portal</a>
+    {% if session.get('user_id') %}
+    <nav class="nav">
+      <a href="{{ url_for('dashboard') }}">Dashboard</a>
+      <a href="{{ url_for('settings') }}">Settings &amp; Schedule</a>
+      <a href="{{ url_for('pay_page') }}">Lifetime Plan</a>
+      <form method="post" action="{{ url_for('logout') }}" style="margin:0"><button type="submit">Log out</button></form>
+    </nav>
+    {% else %}
+    <nav class="nav">
+      <a href="{{ url_for('login') }}">Log in</a>
+      <a href="{{ url_for('register') }}">Create Account</a>
+    </nav>
+    {% endif %}
+  </header>
+  <main class="container">
+    {% for msg in get_flashed_messages() %}
+    <div class="flash">{{ msg }}</div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

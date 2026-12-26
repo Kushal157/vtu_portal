@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: vtu-apply-portal
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn -w 1 --threads 4 -b 0.0.0.0:$PORT app:app
+    envVars:
+      - key: PORTAL_SECRET_KEY
+        generateValue: true
+      - key: PORTAL_ENCRYPTION_KEY
+        sync: false
+      - key: OWNER_SHEET_ID
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: PORTAL_UPI_ID
+        sync: false
+      - key: PORTAL_LLM_URL
+        sync: false
+      - key: PORTAL_LLM_KEY
+        sync: false
+      - key: PORTAL_LLM_MODEL
+        sync: false

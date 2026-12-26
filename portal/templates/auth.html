@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'register' %}Create Account{% else %}Log In{% endif %} — VTU Apply Portal{% endblock %}
+{% block content %}
+<div class="card auth-box">
+  <h1>{% if mode == 'register' %}Create Your Account{% else %}Welcome Back{% endif %}</h1>
+  <p class="muted">
+    {% if mode == 'register' %}
+      Upload your resume (PDF, DOCX, or TXT). According to your resume and department, the portal automatically matches and applies to eligible internships with tailored recruiter messages. Every account is completely private and isolated.
+    {% else %}
+      Log in to view only your applied internships, run checks remotely, and manage your schedule.
+    {% endif %}
+  </p>
+  <form method="post" {% if mode == 'register' %}enctype="multipart/form-data"{% endif %}>
+    {% if mode == 'register' %}
+      <label for="full_name">Full Name</label>
+      <input id="full_name" type="text" name="full_name" required placeholder="e.g., Your Full Name">
+      <label for="username">Username</label>
+      <input id="username" type="text" name="username" required minlength="3" placeholder="e.g., student01">
+      <label for="email">Email</label>
+      <input id="email" type="email" name="email" required placeholder="you@vtu.ac.in">
+      <label for="department">Primary Department</label>
+      <select id="department" name="department">
+        {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+      </select>
+      <label for="resume_file">Upload Your Resume (PDF, DOCX, or TXT — required)</label>
+      <input id="resume_file" type="file" name="resume_file" accept=".pdf,.docx,.txt,application/pdf,text/plain" required>
+      <small class="muted">Used privately to match internships and tailor your recruiter messages.</small>
+      <label for="password">Portal Password (6+ chars)</label>
+      <input id="password" type="password" name="password" required minlength="6">
+      <div style="margin-top:16px"><button class="btn" style="width:100%" type="submit">Create Account</button></div>
+      <p class="muted" style="text-align:center;margin-top:12px">Already registered? <a href="{{ url_for('login') }}">Log in</a></p>
+    {% else %}
+      <label for="identifier">Username or Email</label>
+      <input id="identifier" type="text" name="identifier" required placeholder="you@vtu.ac.in">
+      <label for="password">Password</label>
+      <input id="password" type="password" name="password" required>
+      <div style="margin-top:16px"><button class="btn" style="width:100%" type="submit">Log In</button></div>
+      <p class="muted" style="text-align:center;margin-top:12px">New student? <a href="{{ url_for('register') }}">Create an account</a></p>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

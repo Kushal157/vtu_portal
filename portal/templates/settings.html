@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Settings &amp; Schedule — VTU Apply Portal{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Preferences, Resume &amp; Auto-Schedule</h1>
+  <p class="muted">Your VTU credentials and resume are strictly private to your login and never shared with other users.</p>
+  <form method="post" enctype="multipart/form-data">
+    <label for="full_name">Full Name (used in recruiter messages)</label>
+    <input id="full_name" type="text" name="full_name" value="{{ user.full_name }}" required>
+
+    <label>Departments / Domains to Match</label>
+    <div class="chips">
+      {% for d in departments %}
+      <label class="chip-check">
+        <input type="checkbox" name="departments" value="{{ d }}" {% if d in selected_depts %}checked{% endif %}> {{ d }}
+      </label>
+      {% endfor %}
+    </div>
+
+    <label for="custom_keywords">Extra Custom Keywords (comma-separated, optional)</label>
+    <input id="custom_keywords" type="text" name="custom_keywords" value="{{ user.custom_keywords }}" placeholder="e.g., rust, kubernetes, vlsi">
+
+    <label>Allowed Internship Types</label>
+    <div class="chips">
+      {% for t in ['Free', 'Stipend'] %}
+      <label class="chip-check">
+        <input type="checkbox" name="types" value="{{ t }}" {% if t in selected_types %}checked{% endif %}> {{ t }}
+      </label>
+      {% endfor %}
+    </div>
+
+    <label for="vtu_email">VTU InternYet Login Email</label>
+    <input id="vtu_email" type="email" name="vtu_email" value="{{ user.vtu_email }}" placeholder="name.usn@vtu.ac.in">
+
+    <label for="vtu_password">VTU InternYet Password {% if user.vtu_password_enc %}<span class="muted">(saved &amp; encrypted — leave blank to keep)</span>{% endif %}</label>
+    <input id="vtu_password" type="password" name="vtu_password" placeholder="{% if user.vtu_password_enc %}••••••••{% else %}Enter VTU portal password{% endif %}">
+
+    <label for="resume_file">Update Resume File (PDF, DOCX, or TXT — optional)</label>
+    <input id="resume_file" type="file" name="resume_file" accept=".pdf,.docx,.txt,application/pdf,text/plain">
+
+    <label for="resume_text">Resume Highlights / Plain Text (used to tailor recruiter messages honestly)</label>
+    <textarea id="resume_text" name="resume_text" placeholder="Paste key skills, projects, experience, and achievements...">{{ user.resume_text }}</textarea>
+
+    <label class="chip-check" style="margin-top:14px;padding:8px 14px">
+      <input type="checkbox" name="schedule_enabled" {% if user.schedule_enabled %}checked{% endif %}>
+      Enable Auto-Scheduled Check &amp; Apply while studying (Option B)
+    </label>
+
+    <label for="schedule_interval_hours">Run Interval (hours)</label>
+    <input id="schedule_interval_hours" type="number" name="schedule_interval_hours" min="1" max="72" value="{{ user.schedule_interval_hours }}" style="max-width:140px">
+
+    <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn" type="submit">Save Settings</button>
+      <a class="btn btn-soft" href="{{ url_for('dashboard') }}">Back to Dashboard</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — {{ user.full_name or user.username }}{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="row">
+    <div>
+      <h1>{{ user.full_name or user.username }}'s Dashboard</h1>
+      <div class="muted">
+        Departments: <strong>{{ user.department }}</strong> · Types: <strong>{{ user.internship_types }}</strong> ·
+        Auto-Schedule: <strong>{% if user.schedule_enabled %}Every {{ user.schedule_interval_hours }}h (ON){% else %}OFF{% endif %}</strong>
+        {% if user.last_run_at %} · Last run: {{ user.last_run_at }} UTC{% endif %}
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <form method="post" action="{{ url_for('trigger_run') }}" style="margin:0">
+        <button class="btn" type="submit">Check &amp; Apply Now</button>
+      </form>
+      <form method="post" action="{{ url_for('trigger_run') }}" style="margin:0">
+        <input type="hidden" name="mode" value="dry_run">
+        <button class="btn btn-soft" type="submit">Dry Run Preview</button>
+      </form>
+      {% if user.is_owner %}
+      <form method="post" action="{{ url_for('owner_sync_sheet') }}" style="margin:0">
+        <button class="btn btn-outline" type="submit">Sync My Google Sheet</button>
+      </form>
+      <form method="post" action="{{ url_for('owner_import_csv') }}" style="margin:0">
+        <button class="btn btn-outline" type="submit">Import Seed CSV</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% if not user.is_owner and not user.is_paid %}
+  <div class="flash" style="margin-top:12px;margin-bottom:0;background:#fef3c7;border-color:#f5d073;color:#784a00">
+    <strong>Preview Mode:</strong> Dry Run Preview is free. <a href="{{ url_for('pay_page') }}" style="color:#784a00;font-weight:700">Activate ₹99 Lifetime Access →</a> to enable live auto-applications and 24/7 scheduling.
+  </div>
+  {% endif %}
+  {% if user.is_owner and pending_payments %}
+  <div class="flash" style="margin-top:12px;margin-bottom:0">
+    <strong>Pending UPI Approvals:</strong>
+    {% for p in pending_payments %}
+    <form method="post" action="{{ url_for('owner_approve_payment', target_uid=p.id) }}" style="display:inline-flex;gap:8px;align-items:center;margin:4px 8px 0 0">
+      <span>{{ p.username }} (UTR: {{ p.payment_ref }})</span>
+      <button class="btn btn-soft" style="padding:3px 9px;font-size:12px" type="submit">Approve</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if user.is_owner and user.owner_sheet_id %}
+  <div class="muted" style="margin-top:10px">
+    Owner-only Google Sheet (never shared with other accounts):
+    <a href="https://docs.google.com/spreadsheets/d/{{ user.owner_sheet_id }}/edit" target="_blank" rel="noopener noreferrer">Open VTU Internship Tracker ↗</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="grid-kpi">
+  <a class="kpi" href="{{ url_for('dashboard', status='Shortlisted') }}"><b>{{ stats.shortlisted }}</b><span>Shortlisted</span></a>
+  <a class="kpi" href="{{ url_for('dashboard', status='Applied') }}"><b>{{ stats.applied }}</b><span>Applied</span></a>
+  <a class="kpi" href="{{ url_for('dashboard', status='Under Scrutiny') }}"><b>{{ stats.under_scrutiny }}</b><span>Under Scrutiny</span></a>
+  <a class="kpi" href="{{ url_for('dashboard', status='Rejected') }}"><b>{{ stats.rejected }}</b><span>Rejected</span></a>
+  <a class="kpi" href="{{ url_for('dashboard', status='Withdrawn') }}"><b>{{ stats.withdrawn }}</b><span>Withdrawn</span></a>
+  <a class="kpi" href="{{ url_for('dashboard', status='Company Full') }}"><b>{{ stats.company_full }}</b><span>Company Full</span></a>
+  <a class="kpi" href="{{ url_for('dashboard') }}"><b>{{ stats.total }}</b><span>Total Tracked</span></a>
+</div>
+
+<div class="card">
+  <div class="row" style="margin-bottom:12px">
+    <h2 style="margin:0">Your Tracked Internships ({{ apps|length }})</h2>
+    <form method="get" style="display:flex;gap:8px;flex-wrap:wrap">
+      <input type="text" name="q" value="{{ q }}" placeholder="Search title or company" style="width:200px">
+      <select name="status" style="width:160px">
+        <option value="">All statuses</option>
+        {% for s in ['Shortlisted','Applied','Under Scrutiny','Rejected','Withdrawn','Expired','Company Full','Deadline Passed'] %}
+        <option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-soft" type="submit">Filter</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Status</th><th>Internship</th><th>Company</th><th>Type</th><th>Stipend</th><th>Date</th></tr></thead>
+      <tbody>
+        {% for a in apps %}
+        <tr>
+          <td>
+            {% set st = a.status %}
+            <span class="badge {% if st=='Shortlisted' %}b-shortlisted{% elif st=='Applied' %}b-applied{% elif st=='Rejected' %}b-rejected{% elif st=='Under Scrutiny' %}b-under{% else %}b-muted{% endif %}">{{ st }}</span>
+          </td>
+          <td><strong>{{ a.title }}</strong>{% if a.notes %}<div class="muted" style="font-size:12px">{{ a.notes[:120] }}</div>{% endif %}</td>
+          <td>{{ a.company }}</td>
+          <td>{{ a.internship_type }}</td>
+          <td>{{ a.stipend or '—' }}</td>
+          <td class="muted">{{ a.applied_date or '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">No tracked internships yet. Configure your VTU credentials in Settings and tap <strong>Check &amp; Apply Now</strong>.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if runs %}
+<div class="card">
+  <h2>Recent Runs</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Time (UTC)</th><th>Mode</th><th>Status</th><th>Summary</th></tr></thead>
+      <tbody>
+        {% for r in runs %}
+        <tr>
+          <td class="muted">{{ r.started_at }}</td>
+          <td>{{ r.trigger_type }}</td>
+          <td><strong>{{ r.status }}</strong></td>
+          <td>{{ r.summary }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

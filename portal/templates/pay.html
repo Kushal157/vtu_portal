@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Lifetime Access — ₹99{% endblock %}
+{% block content %}
+<div class="card auth-box" style="max-width:520px">
+  <div class="chapter-label" style="color:var(--green);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:1.2px">One-Time Plan</div>
+  <h1 style="margin-top:6px">₹99 Lifetime Access</h1>
+  <p class="muted">
+    Pay once — unlock unlimited resume-matched internship checks, tailored recruiter messages, and automatic background scheduling on your private account.
+  </p>
+
+  {% if user.is_paid or user.is_owner %}
+    <div class="flash">Your account already has <strong>Lifetime Access</strong> enabled.</div>
+    <a class="btn" href="{{ url_for('dashboard') }}">Go to Dashboard</a>
+  {% else %}
+    <div style="background:#f4f8f6;border:1px solid var(--line);border-radius:12px;padding:16px;margin:16px 0">
+      <div style="font-size:28px;font-weight:800;color:var(--green)">₹{{ price_inr }} <span style="font-size:14px;font-weight:500;color:var(--muted)">one-time · forever</span></div>
+      <ul style="margin:10px 0 0;padding-left:18px;font-size:14px;color:#203830;display:grid;gap:4px">
+        <li>Private isolated login &amp; encrypted credentials</li>
+        <li>Automatic resume-based matching &amp; tailored recruiter messages</li>
+        <li>Remote 1-tap apply + hands-off auto-scheduler (24/7 cloud)</li>
+        <li>Strictly Free &amp; Stipend filters (never Paid bootcamps)</li>
+      </ul>
+    </div>
+
+    {% if mode == 'razorpay' %}
+      <button id="rzp-btn" class="btn" style="width:100%;padding:12px" type="button">Pay ₹{{ price_inr }} via UPI / Card / Razorpay</button>
+      <div id="pay-msg" class="muted" style="margin-top:10px;text-align:center"></div>
+      <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+      <script>
+        document.getElementById('rzp-btn').onclick = async function () {
+          const msg = document.getElementById('pay-msg');
+          msg.textContent = 'Creating order...';
+          const res = await fetch("{{ url_for('create_payment_order') }}", { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) { msg.textContent = data.error || 'Could not start payment.'; return; }
+          const rzp = new Razorpay({
+            key: data.key_id,
+            amount: data.amount,
+            currency: data.currency,
+            name: 'VTU Apply Portal',
+            description: 'One-Time Lifetime Access (₹99)',
+            order_id: data.order_id,
+            prefill: { name: {{ (user.full_name or user.username)|tojson }}, email: {{ user.email|tojson }} },
+            theme: { color: '#164f43' },
+            handler: async function (resp) {
+              msg.textContent = 'Verifying payment...';
+              const vres = await fetch("{{ url_for('verify_payment') }}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(resp),
+              });
+              const vdata = await vres.json();
+              if (vres.ok && vdata.ok) {
+                window.location.href = "{{ url_for('dashboard') }}";
+              } else {
+                msg.textContent = vdata.error || 'Payment verification failed.';
+              }
+            }
+          });
+          rzp.open();
+          msg.textContent = '';
+        };
+      </script>
+    {% elif mode == 'upi' %}
+      <p style="font-size:14px;margin:10px 0">Send <strong>₹{{ price_inr }}</strong> via any UPI app (GPay / PhonePe / Paytm) to:</p>
+      <div style="background:#eef5f1;border:1px solid #bdd8cb;border-radius:10px;padding:12px;text-align:center;font-weight:700;font-size:16px;color:var(--green)">{{ upi_id }}</div>
+      <form method="post" action="{{ url_for('submit_upi_utr') }}" style="margin-top:12px">
+        <label for="utr">Enter 12-Digit UPI Transaction / UTR Reference</label>
+        <input id="utr" type="text" name="utr" required minlength="6" maxlength="40" placeholder="e.g., 436123456789">
+        <div style="margin-top:12px"><button class="btn" style="width:100%" type="submit">Submit Payment Reference</button></div>
+      </form>
+      {% if user.payment_ref %}
+      <p class="muted" style="margin-top:10px">Submitted reference: <strong>{{ user.payment_ref }}</strong> (pending activation).</p>
+      {% endif %}
+    {% else %}
+      <div class="flash" style="background:#fef3c7;border-color:#f5d073;color:#784a00">
+        Online payment gateway keys aren't configured yet. Once the administrator sets <code>RAZORPAY_KEY_ID</code> + <code>RAZORPAY_KEY_SECRET</code> (or <code>PORTAL_UPI_ID</code>), checkout will appear here automatically.
+      </div>
+    {% endif %}
+
+    <p class="muted" style="text-align:center;margin-top:14px">
+      <a href="{{ url_for('dashboard') }}">← Back to Dashboard</a> (Dry Run Preview is always free)
+    </p>
+  {% endif %}
+</div>
+{% endblock %}
