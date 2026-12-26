@@ -29,8 +29,6 @@ CREATE TABLE IF NOT EXISTS public.users (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON public.users (LOWER(username));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON public.users (LOWER(email));
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account_uid ON public.users (account_uid) WHERE account_uid <> '';
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_vtu_email_lower ON public.users (LOWER(vtu_email)) WHERE vtu_email <> '';
 
 CREATE TABLE IF NOT EXISTS public.applications (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

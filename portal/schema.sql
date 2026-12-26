@@ -60,5 +60,3 @@ CREATE TABLE IF NOT EXISTS runs (
 
 CREATE INDEX IF NOT EXISTS idx_apps_user_status ON applications(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_runs_user_started ON runs(user_id, started_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account_uid ON users(account_uid) WHERE account_uid <> '';
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_vtu_email_lower ON users(LOWER(vtu_email)) WHERE vtu_email <> '';
