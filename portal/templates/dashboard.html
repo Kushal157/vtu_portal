@@ -16,6 +16,7 @@
       <form method="post" action="{{ url_for('trigger_run') }}" style="margin:0">
         <button class="btn" type="submit">Check &amp; Apply Now</button>
       </form>
+      <a class="btn btn-outline" href="{{ url_for('setup_page') }}">Extension Setup</a>
       {% else %}
       <a class="btn" href="{{ url_for('pay_page') }}">Unlock ₹99 to Apply</a>
       {% endif %}

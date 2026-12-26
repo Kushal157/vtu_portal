@@ -277,7 +277,16 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(payload["count"], 1)
         self.assertEqual(payload["queue"][0]["message"], "Hello Acme")
 
-        # Friend cannot mark owner's item
+        # Unpaid friend is blocked (402); even after paying, cannot mark owner's item (404)
+        bad_unpaid = self.client.post(
+            f"/api/me/queue/{app_id}/mark",
+            headers={"Authorization": f"Bearer {friend_tok}"},
+            json={"status": "Applied"},
+        )
+        self.assertEqual(bad_unpaid.status_code, 402)
+        with self.app.app_context():
+            get_db().execute("UPDATE users SET is_paid=1 WHERE id=2")
+            get_db().commit()
         bad_mark = self.client.post(
             f"/api/me/queue/{app_id}/mark",
             headers={"Authorization": f"Bearer {friend_tok}"},
@@ -296,6 +305,87 @@ class PortalTests(unittest.TestCase):
             self.client.get("/api/me/queue", headers={"Authorization": f"Bearer {owner_tok}"}).get_json()["count"],
             0,
         )
+
+    def test_account_uid_tamper_protection_and_extension_sync(self):
+        # Owner registers & gets unique VTU-XXXXXXXX account_uid
+        self._register("owner_t", "ownert@vtu.ac.in", "owner123", "Owner T", "CSE")
+        with self.app.app_context():
+            owner_row = get_db().execute("SELECT id, account_uid, api_token FROM users WHERE id=1").fetchone()
+            owner_uid = owner_row["account_uid"]
+            owner_tok = owner_row["api_token"]
+            self.assertTrue(owner_uid.startswith("VTU-") and len(owner_uid) == 12)
+
+        # Owner locks vtu_email
+        self.client.post("/settings", data={"full_name": "Owner T", "departments": ["CSE"], "types": ["Free"], "vtu_email": "student1@vtu.ac.in"})
+
+        # Setup page and extension zip download work for paid/owner
+        setup_res = self.client.get("/setup")
+        self.assertEqual(setup_res.status_code, 200)
+        self.assertIn(owner_uid.encode("utf-8"), setup_res.data)
+        zip_res = self.client.get("/extension/download")
+        self.assertEqual(zip_res.status_code, 200)
+        self.assertEqual(zip_res.mimetype, "application/zip")
+
+        # Tampered X-Account-ID header is rejected with HTTP 403
+        tampered = self.client.get(
+            "/api/me/queue",
+            headers={"Authorization": f"Bearer {owner_tok}", "X-Account-ID": "VTU-TAMPERED"},
+        )
+        self.assertEqual(tampered.status_code, 403)
+
+        # Matching X-Account-ID succeeds and sync-applied stores rows
+        ok_sync = self.client.post(
+            "/api/me/sync-applied",
+            headers={"Authorization": f"Bearer {owner_tok}", "X-Account-ID": owner_uid},
+            json={"applications": [
+                {"title": "Python Intern", "company": "TestCorp", "status": "Applied", "internship_type": "Free", "applied_date": "2026-12-26"}
+            ]},
+        )
+        self.assertEqual(ok_sync.status_code, 200)
+        self.assertEqual(ok_sync.get_json()["synced"], 1)
+        apps_res = self.client.get("/api/me/applications").get_json()
+        self.assertEqual(apps_res["account_uid"], owner_uid)
+        self.assertTrue(any(a["company"] == "TestCorp" for a in apps_res["applications"]))
+
+        # Second account cannot bind the same locked vtu_email or access /setup unpaid
+        self.client.post("/logout")
+        self._register("friend_t", "friendt@vtu.ac.in", "friend123", "Friend T", "CSE")
+        self.assertEqual(self.client.get("/setup").status_code, 302)
+        self.assertEqual(self.client.get("/extension/download").status_code, 402)
+        dup_res = self.client.post(
+            "/settings",
+            data={"full_name": "Friend T", "departments": ["CSE"], "types": ["Free"], "vtu_email": "student1@vtu.ac.in"},
+            follow_redirects=True,
+        )
+        self.assertIn(b"already linked to another account", dup_res.data)
+
+    def test_catalog_skips_scrutiny_disabled_and_expired(self):
+        self._register("owner_f", "ownerf@vtu.ac.in", "owner123", "Owner F", "CSE")
+
+        class _FakeCatalogResp:
+            status_code = 200
+            def json(self):
+                return {
+                    "data": [
+                        {"id": 1, "title": "AI Intern", "company": {"name": "ScrutinyCo", "is_under_scrutiny": True, "is_application_enabled": True}, "type": "Free", "deadline": "2099-12-31"},
+                        {"id": 2, "title": "Python Intern", "company": {"name": "ClosedCo", "is_under_scrutiny": False, "is_application_enabled": False}, "type": "Free", "deadline": "2099-12-31"},
+                        {"id": 3, "title": "Backend Intern", "company": {"name": "ExpiredCo", "is_under_scrutiny": False, "is_application_enabled": True}, "type": "Free", "deadline": "2020-01-01"},
+                        {"id": 4, "title": "Software Intern", "company": {"name": "OpenCo", "is_under_scrutiny": False, "is_application_enabled": True}, "type": "Free", "deadline": "2099-12-31", "slug": "open-1"},
+                    ],
+                    "meta": {"pagination": {"has_more": False}},
+                }
+
+        class _FakeSess:
+            headers = {}
+            def get(self, *_a, **_k):
+                return _FakeCatalogResp()
+
+        with self.app.app_context():
+            res = run_user_apply_job(get_db(), 1, api_session=_FakeSess())
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["applied"], 1)
+            rows = get_db().execute("SELECT company FROM applications WHERE user_id=1").fetchall()
+            self.assertEqual([r["company"] for r in rows], ["OpenCo"])
 
 
 if __name__ == "__main__":

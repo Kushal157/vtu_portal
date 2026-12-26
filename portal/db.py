@@ -2,6 +2,7 @@
 import csv
 import os
 import re
+import secrets
 import sqlite3
 from pathlib import Path
 
@@ -13,6 +14,26 @@ def normalize_key(title, company):
     t = re.sub(r"[^a-z0-9]+", " ", (title or "").casefold()).strip()
     c = re.sub(r"[^a-z0-9]+", " ", (company or "").casefold()).strip()
     return f"{c}::{t}"
+
+
+def generate_account_uid():
+    """Generate a short, unique, immutable Account ID bound to one student account."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "VTU-" + "".join(secrets.choice(alphabet) for _ in range(8))
+
+
+def ensure_account_uid(conn, user_row):
+    uid_val = (user_row["account_uid"] or "").strip() if "account_uid" in user_row.keys() else ""
+    if uid_val:
+        return uid_val
+    for _ in range(10):
+        candidate = generate_account_uid()
+        exists = conn.execute("SELECT 1 FROM users WHERE account_uid=?", (candidate,)).fetchone()
+        if not exists:
+            conn.execute("UPDATE users SET account_uid=? WHERE id=?", (candidate, user_row["id"]))
+            conn.commit()
+            return candidate
+    raise RuntimeError("Could not generate unique account_uid")
 
 
 def database_url(config=None):
@@ -188,7 +209,13 @@ def init_db():
         schema = (Path(__file__).parent / "schema_pg.sql").read_text(encoding="utf-8")
         conn.executescript(schema)
         conn.execute("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS api_token TEXT NOT NULL DEFAULT ''")
+        conn.execute("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS account_uid TEXT NOT NULL DEFAULT ''")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account_uid ON public.users (account_uid) WHERE account_uid <> ''")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_vtu_email_lower ON public.users (LOWER(vtu_email)) WHERE vtu_email <> ''")
         conn.execute("UPDATE users SET is_paid=1 WHERE is_owner=1")
+        missing = conn.execute("SELECT id, account_uid FROM users WHERE account_uid='' OR account_uid IS NULL").fetchall()
+        for row in missing:
+            ensure_account_uid(conn, row)
         conn.commit()
         return
 
@@ -201,11 +228,17 @@ def init_db():
         ("payment_id", "TEXT NOT NULL DEFAULT ''"),
         ("payment_ref", "TEXT NOT NULL DEFAULT ''"),
         ("api_token", "TEXT NOT NULL DEFAULT ''"),
+        ("account_uid", "TEXT NOT NULL DEFAULT ''"),
     ]
     for col, spec in migrations:
         if col not in existing_cols:
             conn.execute(f"ALTER TABLE users ADD COLUMN {col} {spec}")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account_uid ON users(account_uid) WHERE account_uid <> ''")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_vtu_email_lower ON users(LOWER(vtu_email)) WHERE vtu_email <> ''")
     conn.execute("UPDATE users SET is_paid=1 WHERE is_owner=1")
+    missing = conn.execute("SELECT id, account_uid FROM users WHERE account_uid='' OR account_uid IS NULL").fetchall()
+    for row in missing:
+        ensure_account_uid(conn, row)
     conn.commit()
 
 

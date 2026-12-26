@@ -12,6 +12,7 @@
     {% if session.get('user_id') %}
     <nav class="nav">
       <a href="{{ url_for('dashboard') }}">Dashboard</a>
+      <a href="{{ url_for('setup_page') }}">Extension Setup</a>
       <a href="{{ url_for('settings') }}">Settings &amp; Schedule</a>
       {% if not user or (not user.is_owner and not user.is_paid) %}
       <a href="{{ url_for('pay_page') }}">Lifetime Plan</a>

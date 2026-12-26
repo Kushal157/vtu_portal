@@ -395,6 +395,14 @@ def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, m
     for item in catalog:
         title = str(item.get("title") or item.get("role") or item.get("name") or "").strip()
         raw_comp = item.get("company")
+        if isinstance(raw_comp, dict):
+            if raw_comp.get("is_under_scrutiny") or raw_comp.get("is_application_enabled") is False:
+                skipped += 1
+                continue
+        deadline = str(item.get("deadline") or item.get("expire_date") or "").strip()[:10]
+        if deadline and re.match(r"^\d{4}-\d{2}-\d{2}$", deadline) and deadline < today:
+            skipped += 1
+            continue
         company = str(
             item.get("companyName")
             or (raw_comp.get("name") if isinstance(raw_comp, dict) else raw_comp)

@@ -8,10 +8,20 @@ import secrets
 import xml.etree.ElementTree as ET
 import zipfile
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from .db import close_db, encrypt_secret, get_db, init_db, seed_owner_from_csv, user_stats
+from .db import (
+    close_db,
+    encrypt_secret,
+    ensure_account_uid,
+    generate_account_uid,
+    get_db,
+    init_db,
+    normalize_key,
+    seed_owner_from_csv,
+    user_stats,
+)
 from .payments import (
     LIFETIME_PRICE_INR,
     create_razorpay_order,
@@ -130,12 +140,14 @@ def create_app(config=None):
             is_paid = 1 if is_owner else 0
             sheet_id = os.environ.get("OWNER_SHEET_ID", "").strip() if is_owner else ""
             try:
+                account_uid = generate_account_uid()
+                api_token = secrets.token_urlsafe(32)
                 uid = conn.execute(
                     """INSERT INTO users
-                       (username, email, password_hash, full_name, is_owner, department, resume_text, owner_sheet_id, is_paid)
-                       VALUES (?,?,?,?,?,?,?,?,?)""",
+                       (username, email, password_hash, full_name, is_owner, department, resume_text, owner_sheet_id, is_paid, account_uid, api_token)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                     (username, email, generate_password_hash(password), full_name or username,
-                     is_owner, department, resume_text, sheet_id, is_paid),
+                     is_owner, department, resume_text, sheet_id, is_paid, account_uid, api_token),
                 ).lastrowid
                 conn.commit()
             except Exception:
@@ -241,7 +253,15 @@ def create_app(config=None):
                 if submitted_vtu_email and submitted_vtu_email.casefold() != existing_vtu_email.casefold():
                     flash("Your VTU application email is locked and cannot be changed once set.")
             else:
-                vtu_email = submitted_vtu_email
+                vtu_email = submitted_vtu_email.lower()
+                if vtu_email:
+                    dup = conn.execute(
+                        "SELECT id FROM users WHERE LOWER(vtu_email)=? AND id<>?",
+                        (vtu_email, user["id"]),
+                    ).fetchone()
+                    if dup:
+                        flash("That VTU email is already linked to another account (one account per student).")
+                        return redirect(url_for("settings"))
             vtu_password = request.form.get("vtu_password", "")
             schedule_enabled = 1 if request.form.get("schedule_enabled") == "on" else 0
             try:
@@ -271,10 +291,12 @@ def create_app(config=None):
             return redirect(url_for("settings"))
 
         api_token = _ensure_api_token(user)
+        account_uid = ensure_account_uid(conn, user)
         return render_template(
             "settings.html",
             user=user,
             api_token=api_token,
+            account_uid=account_uid,
             departments=list(DEPARTMENT_KEYWORDS),
             selected_depts={d.strip() for d in (user["department"] or "").split(",") if d.strip()},
             selected_types={t.strip() for t in (user["internship_types"] or "").split(",") if t.strip()},
@@ -387,6 +409,42 @@ def create_app(config=None):
         flash(f"Imported {added} new row(s) from {csv_path.name}.")
         return redirect(url_for("dashboard"))
 
+    @app.get("/setup")
+    @login_required
+    def setup_page(user):
+        if not (user["is_owner"] or user["is_paid"]):
+            flash("Activate your ₹99 one-time Lifetime Access to unlock the Chrome Extension setup.")
+            return redirect(url_for("pay_page"))
+        conn = get_db()
+        return render_template(
+            "setup.html",
+            user=user,
+            account_uid=ensure_account_uid(conn, user),
+            api_token=_ensure_api_token(user),
+            portal_url=request.host_url.rstrip("/"),
+        )
+
+    @app.get("/extension/download")
+    @login_required
+    def download_extension(user):
+        if not (user["is_owner"] or user["is_paid"]):
+            return jsonify({"error": "Payment required: activate ₹99 Lifetime Access."}), 402
+        ext_dir = Path(__file__).resolve().parent.parent / "chrome_extension"
+        if not ext_dir.is_dir():
+            abort(404)
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in sorted(ext_dir.iterdir()):
+                if item.is_file():
+                    zf.write(item, arcname=f"vtu_apply_helper/{item.name}")
+        buf.seek(0)
+        return send_file(
+            buf,
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name="vtu-apply-portal-helper.zip",
+        )
+
     def _ensure_api_token(user):
         tok = (user["api_token"] or "").strip()
         if not tok:
@@ -398,17 +456,28 @@ def create_app(config=None):
 
     def _auth_api_user():
         auth_hdr = request.headers.get("Authorization", "").strip()
+        ext_uid = request.headers.get("X-Account-ID", "").strip().upper()
         if auth_hdr.lower().startswith("bearer "):
             tok = auth_hdr[7:].strip()
             if tok:
-                return get_db().execute("SELECT * FROM users WHERE api_token=?", (tok,)).fetchone()
-        return current_user()
+                conn = get_db()
+                user = conn.execute("SELECT * FROM users WHERE api_token=?", (tok,)).fetchone()
+                if not user:
+                    return None, ("Unauthorized. Invalid Extension API Token.", 401)
+                expected_uid = ensure_account_uid(conn, user).upper()
+                if ext_uid and ext_uid != expected_uid:
+                    return None, ("Account ID mismatch — possible tampering detected. Re-copy your ID & Token from Setup.", 403)
+                return user, None
+        user = current_user()
+        if not user:
+            return None, ("Unauthorized. Provide your Account ID and Extension API Token.", 401)
+        return user, None
 
     @app.after_request
     def _cors_for_extension(resp):
-        if request.path.startswith("/api/me/queue"):
+        if request.path.startswith("/api/me/queue") or request.path.startswith("/api/me/sync-applied"):
             resp.headers["Access-Control-Allow-Origin"] = "*"
-            resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+            resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Account-ID"
             resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         return resp
 
@@ -422,6 +491,7 @@ def create_app(config=None):
         ).fetchall()
         return jsonify({
             "user": user["username"],
+            "account_uid": ensure_account_uid(conn, user),
             "stats": user_stats(conn, user["id"]),
             "applications": [dict(r) for r in rows],
         })
@@ -430,12 +500,14 @@ def create_app(config=None):
     def api_my_queue():
         if request.method == "OPTIONS":
             return ("", 204)
-        user = _auth_api_user()
-        if not user:
-            return jsonify({"error": "Unauthorized. Provide your Extension API Token."}), 401
+        user, err = _auth_api_user()
+        if err:
+            return jsonify({"error": err[0]}), err[1]
         if not (user["is_owner"] or user["is_paid"]):
             return jsonify({"error": "Payment required: activate ₹99 Lifetime Access on the portal."}), 402
-        rows = get_db().execute(
+        conn = get_db()
+        account_uid = ensure_account_uid(conn, user)
+        rows = conn.execute(
             """SELECT id, title, company, internship_type, stipend, recruiter_message, notes
                FROM applications
                WHERE user_id=? AND status='Ready to Apply'
@@ -454,15 +526,25 @@ def create_app(config=None):
             }
             for r in rows
         ]
-        return jsonify({"user": user["username"], "count": len(queue), "queue": queue})
+        return jsonify({
+            "user": user["username"],
+            "account_uid": account_uid,
+            "department": user["department"],
+            "internship_types": user["internship_types"],
+            "has_resume": bool((user["resume_text"] or "").strip()),
+            "count": len(queue),
+            "queue": queue,
+        })
 
     @app.route("/api/me/queue/<int:app_id>/mark", methods=["POST", "OPTIONS"])
     def api_mark_queue_item(app_id):
         if request.method == "OPTIONS":
             return ("", 204)
-        user = _auth_api_user()
-        if not user:
-            return jsonify({"error": "Unauthorized."}), 401
+        user, err = _auth_api_user()
+        if err:
+            return jsonify({"error": err[0]}), err[1]
+        if not (user["is_owner"] or user["is_paid"]):
+            return jsonify({"error": "Payment required."}), 402
         data = request.get_json(silent=True) or {}
         new_status = str(data.get("status") or "Applied").strip()
         allowed = {"Applied", "Withdrawn", "Company Full", "Deadline Passed", "Under Scrutiny", "Skipped"}
@@ -479,6 +561,57 @@ def create_app(config=None):
         if user["is_owner"]:
             sync_owner_sheet(conn, user["id"])
         return jsonify({"ok": True, "id": app_id, "status": new_status})
+
+    @app.route("/api/me/sync-applied", methods=["POST", "OPTIONS"])
+    def api_sync_applied():
+        """Accept applied/history rows read from the user's OWN logged-in VTU tab and store them on their dashboard."""
+        if request.method == "OPTIONS":
+            return ("", 204)
+        user, err = _auth_api_user()
+        if err:
+            return jsonify({"error": err[0]}), err[1]
+        if not (user["is_owner"] or user["is_paid"]):
+            return jsonify({"error": "Payment required."}), 402
+        data = request.get_json(silent=True) or {}
+        items = data.get("applications")
+        if not isinstance(items, list):
+            return jsonify({"error": "Expected applications list."}), 400
+        allowed_statuses = {
+            "Applied", "Shortlisted", "Rejected", "Withdrawn", "Expired",
+            "Under Scrutiny", "Company Full", "Deadline Passed",
+        }
+        conn = get_db()
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        synced = 0
+        for row in items[:250]:
+            if not isinstance(row, dict):
+                continue
+            title = str(row.get("title") or "").strip()[:200]
+            company = str(row.get("company") or "").strip()[:200]
+            if not title or not company:
+                continue
+            st = str(row.get("status") or "Applied").strip()
+            if st not in allowed_statuses:
+                st = "Applied"
+            itype = str(row.get("internship_type") or "").strip()[:40]
+            stipend = str(row.get("stipend") or "").strip()[:40]
+            applied_date = str(row.get("applied_date") or today).strip()[:20]
+            key = normalize_key(title, company)
+            conn.execute(
+                """INSERT OR REPLACE INTO applications
+                   (user_id, internship_key, category, status, source, title, company,
+                    internship_type, stipend, fee, applied_date, recruiter_message, notes)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    user["id"], key, "APPLICATION", st, "Chrome Extension Sync",
+                    title, company, itype, stipend, "", applied_date, "", "",
+                ),
+            )
+            synced += 1
+        conn.commit()
+        if user["is_owner"] and synced:
+            sync_owner_sheet(conn, user["id"])
+        return jsonify({"ok": True, "synced": synced})
 
     @app.post("/settings/rotate-token")
     @login_required

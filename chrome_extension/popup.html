@@ -23,9 +23,12 @@
   <h1>VTU Apply Portal Helper</h1>
   <label for="baseUrl">Portal URL</label>
   <input id="baseUrl" type="text" placeholder="https://vtu-portal-fbkp.onrender.com">
+  <label for="accountUid">Unique Account ID</label>
+  <input id="accountUid" type="text" placeholder="VTU-XXXXXXXX">
   <label for="apiToken">Your Extension API Token</label>
-  <input id="apiToken" type="password" placeholder="Paste token from Settings & Schedule">
+  <input id="apiToken" type="password" placeholder="Paste token from Extension Setup">
   <button id="loadBtn" class="btn">Save &amp; Load Queue</button>
+  <button id="syncBtn" class="btn btn-soft" style="width:100%;margin-top:6px">Sync Applied List from VTU</button>
   <div id="status" class="status"></div>
   <div id="currentCard" class="card" style="display:none">
     <div class="title" id="itemTitle"></div>

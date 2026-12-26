@@ -33,8 +33,14 @@
     <input id="vtu_email" type="email" name="vtu_email" value="{{ user.vtu_email }}" placeholder="name.usn@vtu.ac.in" {% if user.vtu_email %}readonly style="background:#eef2f0;color:#4a5d56;cursor:not-allowed"{% endif %}>
 
     <div style="background:#eef5f1;border:1px solid #bdd8cb;border-radius:10px;padding:12px 14px;margin:14px 0">
-      <strong style="font-size:13px;color:var(--green)">No VTU Password Needed — Use Your Private Extension Token</strong>
-      <p class="muted" style="font-size:12.5px;margin:4px 0 8px">Keep your VTU password strictly in your own browser. Paste this token into the Companion Chrome Extension to open your <code>Ready to Apply</code> matches and auto-fill tailored recruiter messages.</p>
+      <strong style="font-size:13px;color:var(--green)">Unique Account ID &amp; Private Extension Token</strong>
+      <p class="muted" style="font-size:12.5px;margin:4px 0 8px">Each account has one unique ID bound to one VTU email. Both values are verified server-side on every extension call so no one can tamper with or access another student's account.</p>
+      <label style="margin-top:4px;font-size:12px">Your Unique Account ID</label>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+        <input id="ext-uid" type="text" readonly value="{{ account_uid }}" style="flex:1;min-width:200px;background:white;font-family:monospace;font-size:13px;font-weight:700">
+        <button class="btn btn-soft" type="button" onclick="navigator.clipboard.writeText(document.getElementById('ext-uid').value);this.textContent='Copied!';setTimeout(()=>this.textContent='Copy ID',1500)">Copy ID</button>
+      </div>
+      <label style="margin-top:4px;font-size:12px">Extension API Token</label>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <input id="ext-token" type="text" readonly value="{{ api_token }}" style="flex:1;min-width:220px;background:white;font-family:monospace;font-size:12px">
         <button class="btn btn-soft" type="button" onclick="navigator.clipboard.writeText(document.getElementById('ext-token').value);this.textContent='Copied!';setTimeout(()=>this.textContent='Copy Token',1500)">Copy Token</button>
