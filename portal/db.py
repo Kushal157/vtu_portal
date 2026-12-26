@@ -187,6 +187,7 @@ def init_db():
     if isinstance(conn, _PgConn):
         schema = (Path(__file__).parent / "schema_pg.sql").read_text(encoding="utf-8")
         conn.executescript(schema)
+        conn.execute("ALTER TABLE public.users ADD COLUMN IF NOT EXISTS api_token TEXT NOT NULL DEFAULT ''")
         conn.execute("UPDATE users SET is_paid=1 WHERE is_owner=1")
         conn.commit()
         return
@@ -199,6 +200,7 @@ def init_db():
         ("paid_at", "TEXT"),
         ("payment_id", "TEXT NOT NULL DEFAULT ''"),
         ("payment_ref", "TEXT NOT NULL DEFAULT ''"),
+        ("api_token", "TEXT NOT NULL DEFAULT ''"),
     ]
     for col, spec in migrations:
         if col not in existing_cols:

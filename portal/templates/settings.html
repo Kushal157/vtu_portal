@@ -29,11 +29,17 @@
       {% endfor %}
     </div>
 
-    <label for="vtu_email">VTU InternYet Login Email {% if user.vtu_email %}<span class="muted">(locked — cannot be changed once set)</span>{% endif %}</label>
+    <label for="vtu_email">VTU InternYet Email {% if user.vtu_email %}<span class="muted">(locked — cannot be changed once set)</span>{% else %}<span class="muted">(optional identifier)</span>{% endif %}</label>
     <input id="vtu_email" type="email" name="vtu_email" value="{{ user.vtu_email }}" placeholder="name.usn@vtu.ac.in" {% if user.vtu_email %}readonly style="background:#eef2f0;color:#4a5d56;cursor:not-allowed"{% endif %}>
 
-    <label for="vtu_password">VTU InternYet Password {% if user.vtu_password_enc %}<span class="muted">(saved &amp; encrypted — leave blank to keep)</span>{% endif %}</label>
-    <input id="vtu_password" type="password" name="vtu_password" placeholder="{% if user.vtu_password_enc %}••••••••{% else %}Enter VTU portal password{% endif %}">
+    <div style="background:#eef5f1;border:1px solid #bdd8cb;border-radius:10px;padding:12px 14px;margin:14px 0">
+      <strong style="font-size:13px;color:var(--green)">No VTU Password Needed — Use Your Private Extension Token</strong>
+      <p class="muted" style="font-size:12.5px;margin:4px 0 8px">Keep your VTU password strictly in your own browser. Paste this token into the Companion Chrome Extension to open your <code>Ready to Apply</code> matches and auto-fill tailored recruiter messages.</p>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input id="ext-token" type="text" readonly value="{{ api_token }}" style="flex:1;min-width:220px;background:white;font-family:monospace;font-size:12px">
+        <button class="btn btn-soft" type="button" onclick="navigator.clipboard.writeText(document.getElementById('ext-token').value);this.textContent='Copied!';setTimeout(()=>this.textContent='Copy Token',1500)">Copy Token</button>
+      </div>
+    </div>
 
     <label for="resume_file">Update Resume File (PDF, DOCX, or TXT — optional)</label>
     <input id="resume_file" type="file" name="resume_file" accept=".pdf,.docx,.txt,application/pdf,text/plain">

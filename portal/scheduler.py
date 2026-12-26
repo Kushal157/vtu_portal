@@ -15,8 +15,7 @@ def _due_users(conn):
         """SELECT id, schedule_interval_hours, last_run_at
            FROM users
            WHERE schedule_enabled = 1
-             AND (is_owner = 1 OR is_paid = 1)
-             AND vtu_email <> '' AND vtu_password_enc IS NOT NULL"""
+             AND (is_owner = 1 OR is_paid = 1)"""
     ).fetchall()
     now = datetime.utcnow()
     due = []

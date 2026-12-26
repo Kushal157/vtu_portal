@@ -4,6 +4,7 @@ from functools import wraps
 from io import BytesIO
 import os
 from pathlib import Path
+import secrets
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -269,9 +270,11 @@ def create_app(config=None):
             flash("Settings saved securely. Your VTU password is encrypted at rest.")
             return redirect(url_for("settings"))
 
+        api_token = _ensure_api_token(user)
         return render_template(
             "settings.html",
             user=user,
+            api_token=api_token,
             departments=list(DEPARTMENT_KEYWORDS),
             selected_depts={d.strip() for d in (user["department"] or "").split(",") if d.strip()},
             selected_types={t.strip() for t in (user["internship_types"] or "").split(",") if t.strip()},
@@ -384,6 +387,31 @@ def create_app(config=None):
         flash(f"Imported {added} new row(s) from {csv_path.name}.")
         return redirect(url_for("dashboard"))
 
+    def _ensure_api_token(user):
+        tok = (user["api_token"] or "").strip()
+        if not tok:
+            tok = secrets.token_urlsafe(32)
+            conn = get_db()
+            conn.execute("UPDATE users SET api_token=? WHERE id=?", (tok, user["id"]))
+            conn.commit()
+        return tok
+
+    def _auth_api_user():
+        auth_hdr = request.headers.get("Authorization", "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            tok = auth_hdr[7:].strip()
+            if tok:
+                return get_db().execute("SELECT * FROM users WHERE api_token=?", (tok,)).fetchone()
+        return current_user()
+
+    @app.after_request
+    def _cors_for_extension(resp):
+        if request.path.startswith("/api/me/queue"):
+            resp.headers["Access-Control-Allow-Origin"] = "*"
+            resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        return resp
+
     @app.get("/api/me/applications")
     @login_required
     def api_my_apps(user):
@@ -397,5 +425,69 @@ def create_app(config=None):
             "stats": user_stats(conn, user["id"]),
             "applications": [dict(r) for r in rows],
         })
+
+    @app.route("/api/me/queue", methods=["GET", "OPTIONS"])
+    def api_my_queue():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        user = _auth_api_user()
+        if not user:
+            return jsonify({"error": "Unauthorized. Provide your Extension API Token."}), 401
+        if not (user["is_owner"] or user["is_paid"]):
+            return jsonify({"error": "Payment required: activate ₹99 Lifetime Access on the portal."}), 402
+        rows = get_db().execute(
+            """SELECT id, title, company, internship_type, stipend, recruiter_message, notes
+               FROM applications
+               WHERE user_id=? AND status='Ready to Apply'
+               ORDER BY id ASC LIMIT 100""",
+            (user["id"],),
+        ).fetchall()
+        queue = [
+            {
+                "id": r["id"],
+                "title": r["title"],
+                "company": r["company"],
+                "internship_type": r["internship_type"],
+                "stipend": r["stipend"],
+                "url": r["notes"] if (r["notes"] or "").startswith("https://") else "https://vtu.internyet.in/internships",
+                "message": r["recruiter_message"] or "",
+            }
+            for r in rows
+        ]
+        return jsonify({"user": user["username"], "count": len(queue), "queue": queue})
+
+    @app.route("/api/me/queue/<int:app_id>/mark", methods=["POST", "OPTIONS"])
+    def api_mark_queue_item(app_id):
+        if request.method == "OPTIONS":
+            return ("", 204)
+        user = _auth_api_user()
+        if not user:
+            return jsonify({"error": "Unauthorized."}), 401
+        data = request.get_json(silent=True) or {}
+        new_status = str(data.get("status") or "Applied").strip()
+        allowed = {"Applied", "Withdrawn", "Company Full", "Deadline Passed", "Under Scrutiny", "Skipped"}
+        if new_status not in allowed:
+            return jsonify({"error": "Invalid status."}), 400
+        conn = get_db()
+        cur = conn.execute(
+            "UPDATE applications SET status=?, applied_date=? WHERE id=? AND user_id=?",
+            (new_status, datetime.now(timezone.utc).strftime("%Y-%m-%d"), app_id, user["id"]),
+        )
+        conn.commit()
+        if not cur.rowcount:
+            return jsonify({"error": "Queue item not found."}), 404
+        if user["is_owner"]:
+            sync_owner_sheet(conn, user["id"])
+        return jsonify({"ok": True, "id": app_id, "status": new_status})
+
+    @app.post("/settings/rotate-token")
+    @login_required
+    def rotate_api_token(user):
+        tok = secrets.token_urlsafe(32)
+        conn = get_db()
+        conn.execute("UPDATE users SET api_token=? WHERE id=?", (tok, user["id"]))
+        conn.commit()
+        flash("Generated a new Extension API Token. Update it in your Chrome Extension popup.")
+        return redirect(url_for("settings"))
 
     return app

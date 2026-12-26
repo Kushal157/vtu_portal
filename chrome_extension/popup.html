@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { width: 320px; margin: 0; padding: 14px; font-family: system-ui, sans-serif; color: #152b24; background: #f4f7f5; }
+    h1 { font-size: 15px; margin: 0 0 8px; color: #164f43; }
+    label { display: block; font-size: 11px; font-weight: 700; margin: 8px 0 3px; color: #4a6259; text-transform: uppercase; }
+    input { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid #c9dad2; border-radius: 7px; font-size: 12px; }
+    button { cursor: pointer; border: none; border-radius: 7px; padding: 8px 10px; font-size: 12px; font-weight: 600; }
+    .btn { background: #164f43; color: #fff; width: 100%; margin-top: 8px; }
+    .btn-soft { background: #e3f1ea; color: #164f43; border: 1px solid #bdd8cb; }
+    .btn-row { display: flex; gap: 6px; margin-top: 8px; }
+    .btn-row button { flex: 1; }
+    .card { background: #fff; border: 1px solid #d6e2db; border-radius: 10px; padding: 10px; margin-top: 10px; }
+    .title { font-weight: 700; font-size: 13px; }
+    .meta { font-size: 11px; color: #567066; margin: 3px 0 6px; }
+    .msg { font-size: 11px; background: #f6f9f7; border-radius: 6px; padding: 6px; color: #203830; max-height: 70px; overflow: auto; }
+    .status { font-size: 11px; margin-top: 8px; color: #164f43; }
+  </style>
+</head>
+<body>
+  <h1>VTU Apply Portal Helper</h1>
+  <label for="baseUrl">Portal URL</label>
+  <input id="baseUrl" type="text" placeholder="https://vtu-portal-fbkp.onrender.com">
+  <label for="apiToken">Your Extension API Token</label>
+  <input id="apiToken" type="password" placeholder="Paste token from Settings & Schedule">
+  <button id="loadBtn" class="btn">Save &amp; Load Queue</button>
+  <div id="status" class="status"></div>
+  <div id="currentCard" class="card" style="display:none">
+    <div class="title" id="itemTitle"></div>
+    <div class="meta" id="itemMeta"></div>
+    <div class="msg" id="itemMsg"></div>
+    <button id="openBtn" class="btn">Open Next &amp; Pre-fill</button>
+    <div class="btn-row">
+      <button id="appliedBtn" class="btn-soft">Mark Applied</button>
+      <button id="skipBtn" class="btn-soft">Skip</button>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

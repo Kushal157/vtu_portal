@@ -240,6 +240,63 @@ class PortalTests(unittest.TestCase):
         s4, _ = _translate_sql_to_pg("SELECT * FROM applications WHERE title LIKE ?")
         self.assertIn("ILIKE", s4)
 
+    def test_extension_queue_api_token_and_isolation(self):
+        # Owner registers & gets Ready to Apply row + API token
+        self._register("owner_q", "ownerq@vtu.ac.in", "owner123", "Owner Q", "CSE")
+        self.client.get("/settings")
+        with self.app.app_context():
+            conn = get_db()
+            owner_tok = conn.execute("SELECT api_token FROM users WHERE id=1").fetchone()["api_token"]
+            self.assertTrue(len(owner_tok) >= 20)
+            app_id = conn.execute(
+                """INSERT INTO applications
+                   (user_id, internship_key, category, status, source, title, company,
+                    internship_type, stipend, recruiter_message, notes)
+                   VALUES (1,'acme::ai','DISCOVERED','Ready to Apply','Live','AI Intern','Acme','Stipend','8000','Hello Acme','https://vtu.internyet.in/internships/ai-1')"""
+            ).lastrowid
+            conn.commit()
+
+        # Friend registers -> unpaid token blocked (402), no token blocked (401)
+        self.client.post("/logout")
+        self._register("friend_q", "friendq@vtu.ac.in", "friend123", "Friend Q", "CSE")
+        self.client.get("/settings")
+        with self.app.app_context():
+            friend_tok = get_db().execute("SELECT api_token FROM users WHERE id=2").fetchone()["api_token"]
+
+        self.client.post("/logout")
+        self.assertEqual(self.client.get("/api/me/queue").status_code, 401)
+        self.assertEqual(
+            self.client.get("/api/me/queue", headers={"Authorization": f"Bearer {friend_tok}"}).status_code,
+            402,
+        )
+
+        # Owner token fetches queue and marks item Applied
+        q_res = self.client.get("/api/me/queue", headers={"Authorization": f"Bearer {owner_tok}"})
+        self.assertEqual(q_res.status_code, 200)
+        payload = q_res.get_json()
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["queue"][0]["message"], "Hello Acme")
+
+        # Friend cannot mark owner's item
+        bad_mark = self.client.post(
+            f"/api/me/queue/{app_id}/mark",
+            headers={"Authorization": f"Bearer {friend_tok}"},
+            json={"status": "Applied"},
+        )
+        self.assertEqual(bad_mark.status_code, 404)
+
+        # Owner marks Applied cleanly
+        ok_mark = self.client.post(
+            f"/api/me/queue/{app_id}/mark",
+            headers={"Authorization": f"Bearer {owner_tok}"},
+            json={"status": "Applied"},
+        )
+        self.assertEqual(ok_mark.status_code, 200)
+        self.assertEqual(
+            self.client.get("/api/me/queue", headers={"Authorization": f"Bearer {owner_tok}"}).get_json()["count"],
+            0,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
