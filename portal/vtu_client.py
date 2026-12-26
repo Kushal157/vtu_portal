@@ -93,19 +93,27 @@ def matches_department(title, description, department, custom_keywords=""):
     return False
 
 
-def _polish_with_optional_llm(name, dept, role, comp, resume_text):
-    """Optional cloud free-tier OpenAI-compatible LLM (e.g., Groq/OpenRouter) to polish messages."""
+def _polish_with_optional_llm(name, dept, role, comp, resume_text, description=""):
+    """Optional cloud free-tier LLM (Google AI Studio GEMINI_API_KEY or OpenAI-compatible PORTAL_LLM_*) to polish messages."""
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     url = os.environ.get("PORTAL_LLM_URL", "").strip()
     api_key = os.environ.get("PORTAL_LLM_KEY", "").strip()
     model = os.environ.get("PORTAL_LLM_MODEL", "").strip()
+    if gemini_key and not api_key:
+        url = "https://generativelanguage.googleapis.com/v1beta/openai"
+        api_key = gemini_key
+        model = model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
     if not url or not api_key or not model:
         return None
     endpoint = url.rstrip("/")
     if not endpoint.endswith("/chat/completions"):
         endpoint = (endpoint if endpoint.endswith("/v1") else endpoint + "/v1") + "/chat/completions"
+    desc_excerpt = re.sub(r"\s+", " ", (description or "")).strip()[:600]
     prompt = (
-        f"Write a concise, genuine 2-3 sentence internship application message to {comp} for the {role} role "
-        f"from {name} ({dept}). Use ONLY facts present in this resume excerpt—never invent skills or numbers.\n\n"
+        f"Write a unique, genuine 2-3 sentence internship application message to {comp} for the {role} role "
+        f"from {name} ({dept}). Connect the specific skills/focus from the role description to matching facts "
+        f"from the resume excerpt. Vary your phrasing naturally; never invent skills or numbers.\n\n"
+        f"Role Description:\n{desc_excerpt or role}\n\n"
         f"Resume:\n{(resume_text or '')[:2200]}"
     )
     try:
@@ -115,8 +123,8 @@ def _polish_with_optional_llm(name, dept, role, comp, resume_text):
             json={
                 "model": model,
                 "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.2,
-                "max_tokens": 180,
+                "temperature": 0.35,
+                "max_tokens": 200,
             },
             timeout=12,
         )
@@ -129,41 +137,44 @@ def _polish_with_optional_llm(name, dept, role, comp, resume_text):
     return None
 
 
-def tailor_recruiter_message(full_name, department, resume_text, title, company):
-    """Build a concise, genuine recruiter message grounded strictly in the user's resume text."""
+def tailor_recruiter_message(full_name, department, resume_text, title, company, description=""):
+    """Build a concise, genuine, role-and-company-specific recruiter message grounded in the user's resume."""
     name = (full_name or "Applicant").strip()
     dept = (department or "Engineering").strip()
     role = (title or "this internship").strip()
     comp = (company or "your team").strip()
 
-    ai_msg = _polish_with_optional_llm(name, dept, role, comp, resume_text)
+    ai_msg = _polish_with_optional_llm(name, dept, role, comp, resume_text, description=description)
     if ai_msg:
         return ai_msg[:650]
 
-    role_tokens = set(re.findall(r"[a-z]{3,}", role.casefold()))
+    target_tokens = set(re.findall(r"[a-z0-9+#]{2,}", f"{role} {description}".casefold()))
     lines = [
         ln.strip(" •-*") for ln in (resume_text or "").splitlines()
         if 20 <= len(ln.strip()) <= 240
     ]
     ranked = []
-    for ln in lines:
-        ln_tokens = set(re.findall(r"[a-z]{3,}", ln.casefold()))
-        overlap = len(role_tokens & ln_tokens)
-        ranked.append((overlap, ln))
-    ranked.sort(key=lambda x: x[0], reverse=True)
-    highlights = [ln for _ov, ln in ranked[:2]]
+    for idx, ln in enumerate(lines):
+        ln_tokens = set(re.findall(r"[a-z0-9+#]{2,}", ln.casefold()))
+        overlap = len(target_tokens & ln_tokens)
+        ranked.append((overlap, -idx, ln))
+    ranked.sort(reverse=True)
+    highlights = [ln for _ov, _neg_idx, ln in ranked[:2]]
+
+    openers = [
+        f"Hello {comp} Team, I'm {name} ({dept}), reaching out regarding the {role} opening.",
+        f"Dear {comp} Hiring Team, I am {name} from {dept} and would love to be considered for {role}.",
+        f"Hi {comp} Team — as a {dept} student, I'm excited to apply for your {role} internship.",
+    ]
+    opener = openers[sum(ord(ch) for ch in f"{comp}:{role}") % len(openers)]
 
     if highlights:
         detail = " ".join(h.rstrip(".") + "." for h in highlights)
-        msg = (
-            f"Hello {comp} Team, I am {name} ({dept}), applying for the {role} role. "
-            f"Relevant experience from my background includes: {detail} "
-            f"I would welcome the opportunity to contribute to your team."
-        )
+        msg = f"{opener} My hands-on background aligns closely with this role: {detail} Looking forward to contributing to {comp}."
     else:
         msg = (
-            f"Hello {comp} Team, I am {name} ({dept}), and I am very interested in the {role} internship. "
-            f"I bring hands-on coursework and project experience aligned with this role and look forward to contributing."
+            f"{opener} I bring practical project and coursework experience aligned with {role} "
+            f"and would value the chance to contribute to {comp}."
         )
     return msg[:650]
 
@@ -440,7 +451,12 @@ def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, m
             break
 
         message = tailor_recruiter_message(
-            user["full_name"] or user["username"], user["department"], user["resume_text"], title, company
+            user["full_name"] or user["username"],
+            user["department"],
+            user["resume_text"],
+            title,
+            company,
+            description=desc,
         )
         seen_keys[key] = "Ready to Apply"
         conn.execute(
