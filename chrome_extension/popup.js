@@ -2,6 +2,8 @@ const baseUrlEl = document.getElementById("baseUrl");
 const accountUidEl = document.getElementById("accountUid");
 const apiTokenEl = document.getElementById("apiToken");
 const statusEl = document.getElementById("status");
+const autoBtn = document.getElementById("autoBtn");
+const stopBtn = document.getElementById("stopBtn");
 const cardEl = document.getElementById("currentCard");
 const titleEl = document.getElementById("itemTitle");
 const metaEl = document.getElementById("itemMeta");
@@ -25,6 +27,7 @@ function authHeaders(apiToken, accountUid, json = false) {
 function renderCurrent() {
   if (!queue.length) {
     cardEl.style.display = "none";
+    autoBtn.style.display = "none";
     return;
   }
   const item = queue[0];
@@ -32,6 +35,24 @@ function renderCurrent() {
   metaEl.textContent = `${item.company} · ${item.internship_type}${item.stipend ? " · ₹" + item.stipend : ""} (${queue.length} left)`;
   msgEl.textContent = item.message || "(No tailored message)";
   cardEl.style.display = "block";
+  autoBtn.textContent = `Auto-Apply All (${queue.length}) in Logged-In Tab`;
+  autoBtn.style.display = "block";
+}
+
+async function refreshAutoStatus() {
+  const { autoRun } = await chrome.storage.local.get(["autoRun"]);
+  if (!autoRun) return;
+  if (autoRun.running) {
+    autoBtn.style.display = "none";
+    stopBtn.style.display = "block";
+    statusEl.textContent = `Auto-Applying (${autoRun.done}/${autoRun.total}) · Applied: ${autoRun.applied} · Skipped: ${autoRun.skipped}\n${autoRun.lastNote || ""}`;
+  } else {
+    stopBtn.style.display = "none";
+    if (queue.length) autoBtn.style.display = "block";
+    if (autoRun.lastNote && Date.now() - (autoRun.updatedAt || 0) < 60000) {
+      statusEl.textContent = autoRun.lastNote;
+    }
+  }
 }
 
 async function loadQueue() {
@@ -61,6 +82,7 @@ async function loadQueue() {
       ? `Verified ${data.account_uid} (${dept}) — ${queue.length} Ready to Apply match(es).`
       : `Verified ${data.account_uid} (${dept}) — no Ready to Apply roles right now. Run Check & Apply on your dashboard.`;
     renderCurrent();
+    await refreshAutoStatus();
   } catch (err) {
     statusEl.textContent = `Could not reach portal: ${err.message}`;
   }
@@ -165,6 +187,27 @@ async function syncAppliedList() {
 
 document.getElementById("loadBtn").addEventListener("click", loadQueue);
 document.getElementById("syncBtn").addEventListener("click", syncAppliedList);
+
+autoBtn.addEventListener("click", async () => {
+  if (!queue.length) return;
+  const baseUrl = cleanBase(baseUrlEl.value);
+  const accountUid = accountUidEl.value.trim().toUpperCase();
+  const apiToken = apiTokenEl.value.trim();
+  await chrome.runtime.sendMessage({
+    type: "START_AUTO_APPLY",
+    payload: { baseUrl, accountUid, apiToken, queue },
+  });
+  autoBtn.style.display = "none";
+  stopBtn.style.display = "block";
+  statusEl.textContent = `Started Auto-Apply for ${queue.length} internships in your logged-in VTU tab...`;
+});
+
+stopBtn.addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "STOP_AUTO_APPLY" });
+  stopBtn.style.display = "none";
+  statusEl.textContent = "Stopping after current item...";
+});
+
 document.getElementById("openBtn").addEventListener("click", async () => {
   if (!queue.length) return;
   const item = queue[0];
@@ -182,9 +225,12 @@ document.getElementById("openBtn").addEventListener("click", async () => {
 document.getElementById("appliedBtn").addEventListener("click", () => markCurrent("Applied"));
 document.getElementById("skipBtn").addEventListener("click", () => markCurrent("Skipped"));
 
+setInterval(refreshAutoStatus, 1500);
+
 chrome.storage.local.get(["baseUrl", "accountUid", "apiToken"]).then((cfg) => {
   baseUrlEl.value = cfg.baseUrl || "https://vtu-portal-fbkp.onrender.com";
   accountUidEl.value = cfg.accountUid || "";
   apiTokenEl.value = cfg.apiToken || "";
   if (cfg.accountUid && cfg.apiToken) loadQueue();
+  else refreshAutoStatus();
 });

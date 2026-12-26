@@ -1,20 +1,24 @@
 {
   "manifest_version": 3,
   "name": "VTU Apply Portal Helper",
-  "version": "1.0.0",
-  "description": "Pulls your Ready to Apply queue from VTU Apply Portal and pre-fills tailored recruiter messages inside your own logged-in Chrome browser.",
+  "version": "1.1.0",
+  "description": "Pulls your Ready to Apply queue from VTU Apply Portal and automatically applies inside your own logged-in Chrome browser.",
   "permissions": ["storage", "tabs"],
   "host_permissions": [
     "https://vtu.internyet.in/*",
+    "https://vtuapi.internyet.in/*",
     "https://*.onrender.com/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "VTU Apply Portal Helper"
   },
   "content_scripts": [
     {
-      "matches": ["https://vtu.internyet.in/internships/*"],
+      "matches": ["https://vtu.internyet.in/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
     }
