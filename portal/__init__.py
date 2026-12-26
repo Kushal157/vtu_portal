@@ -15,6 +15,7 @@ from .payments import (
     LIFETIME_PRICE_INR,
     create_razorpay_order,
     payment_mode,
+    payment_page_url,
     razorpay_creds,
     upi_id,
     verify_razorpay_signature,
@@ -298,6 +299,7 @@ def create_app(config=None):
             user=user,
             price_inr=LIFETIME_PRICE_INR,
             mode=payment_mode(),
+            payment_page_url=payment_page_url(),
             upi_id=upi_id(),
         )
 

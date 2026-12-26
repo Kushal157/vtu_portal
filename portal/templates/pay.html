@@ -22,7 +22,18 @@
       </ul>
     </div>
 
-    {% if mode == 'razorpay' %}
+    {% if mode == 'payment_page' %}
+      <a class="btn" style="width:100%;padding:12px;text-align:center" href="{{ payment_page_url }}" target="_blank" rel="noopener noreferrer">Pay ₹{{ price_inr }} on Razorpay →</a>
+      <p class="muted" style="font-size:13px;margin:12px 0 6px">After completing payment, paste your Razorpay Payment ID (e.g., <code>pay_...</code>) below so your account can be unlocked permanently:</p>
+      <form method="post" action="{{ url_for('submit_upi_utr') }}" style="margin-top:8px">
+        <label for="utr">Razorpay Payment ID / Receipt Reference</label>
+        <input id="utr" type="text" name="utr" required minlength="6" maxlength="40" placeholder="e.g., pay_QxYz1234567890">
+        <div style="margin-top:12px"><button class="btn btn-soft" style="width:100%" type="submit">Submit Payment ID</button></div>
+      </form>
+      {% if user.payment_ref %}
+      <p class="muted" style="margin-top:10px">Submitted reference: <strong>{{ user.payment_ref }}</strong> (pending activation — once approved, you will never be asked again).</p>
+      {% endif %}
+    {% elif mode == 'razorpay' %}
       <button id="rzp-btn" class="btn" style="width:100%;padding:12px" type="button">Pay ₹{{ price_inr }} via UPI / Card / Razorpay</button>
       <div id="pay-msg" class="muted" style="margin-top:10px;text-align:center"></div>
       <script src="https://checkout.razorpay.com/v1/checkout.js"></script>

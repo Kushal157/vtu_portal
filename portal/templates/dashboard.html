@@ -98,7 +98,7 @@
           <td class="muted">{{ a.applied_date or '—' }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="6" class="muted">No tracked internships yet. Configure your VTU credentials in Settings and tap <strong>Check &amp; Apply Now</strong>.</td></tr>
+        <tr><td colspan="6" class="muted">No tracked internships yet. Configure your VTU credentials in Settings and tap <strong>{% if user.is_owner or user.is_paid %}Check &amp; Apply Now{% else %}Unlock ₹99 to Apply{% endif %}</strong>.</td></tr>
         {% endfor %}
       </tbody>
     </table>

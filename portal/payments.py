@@ -15,11 +15,17 @@ def razorpay_creds():
     return key_id, key_secret
 
 
+def payment_page_url():
+    return os.environ.get("RAZORPAY_PAYMENT_PAGE_URL", "").strip()
+
+
 def upi_id():
     return os.environ.get("PORTAL_UPI_ID", "").strip()
 
 
 def payment_mode():
+    if payment_page_url():
+        return "payment_page"
     key_id, key_secret = razorpay_creds()
     if key_id and key_secret:
         return "razorpay"
