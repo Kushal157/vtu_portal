@@ -234,6 +234,25 @@ class PortalTests(unittest.TestCase):
         self.assertIn(b"Check &amp; Apply Now", paid_dash.data)
         self.assertNotIn(b"Unlock", paid_dash.data)
 
+    def test_postgres_sql_translator(self):
+        from portal.db import _translate_sql_to_pg
+
+        s1, ret1 = _translate_sql_to_pg("INSERT INTO users(username, email) VALUES (?, ?)")
+        self.assertIn("%s", s1)
+        self.assertTrue(ret1)
+        self.assertTrue(s1.endswith("RETURNING id"))
+
+        s2, ret2 = _translate_sql_to_pg("INSERT OR IGNORE INTO applications(user_id, internship_key) VALUES (?, ?)")
+        self.assertIn("ON CONFLICT (user_id, internship_key) DO NOTHING", s2)
+        self.assertFalse(ret2)
+
+        s3, ret3 = _translate_sql_to_pg("INSERT OR REPLACE INTO applications(user_id, internship_key) VALUES (?, ?)")
+        self.assertIn("DO UPDATE SET", s3)
+        self.assertFalse(ret3)
+
+        s4, _ = _translate_sql_to_pg("SELECT * FROM applications WHERE title LIKE ?")
+        self.assertIn("ILIKE", s4)
+
 
 if __name__ == "__main__":
     unittest.main()

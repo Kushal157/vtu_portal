@@ -1,4 +1,4 @@
-"""SQLite helpers, Fernet credential encryption, and owner CSV seeding."""
+"""Dual SQLite / Supabase Postgres database adapter, Fernet encryption, and owner CSV seeding."""
 import csv
 import os
 import re
@@ -13,6 +13,123 @@ def normalize_key(title, company):
     t = re.sub(r"[^a-z0-9]+", " ", (title or "").casefold()).strip()
     c = re.sub(r"[^a-z0-9]+", " ", (company or "").casefold()).strip()
     return f"{c}::{t}"
+
+
+def database_url(config=None):
+    if config and config.get("DATABASE_URL"):
+        return str(config["DATABASE_URL"]).strip()
+    return os.environ.get("DATABASE_URL", "").strip()
+
+
+def is_postgres(url=None):
+    u = (url if url is not None else database_url()).lower()
+    return u.startswith("postgres://") or u.startswith("postgresql://")
+
+
+class _DualRow(dict):
+    """Row object supporting both dict key lookup (`row['id']`) and positional index (`row[0]`)."""
+
+    def __init__(self, columns, values):
+        super().__init__(zip(columns, values))
+        self._values = tuple(values)
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
+
+
+def _translate_sql_to_pg(sql):
+    """Convert portal SQLite SQL statements cleanly to PostgreSQL syntax."""
+    s = sql.strip()
+    upper = s.upper()
+
+    # Translate INSERT OR IGNORE INTO applications ...
+    if upper.startswith("INSERT OR IGNORE INTO APPLICATIONS"):
+        s = re.sub(r"(?i)^INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", s, count=1)
+        if "ON CONFLICT" not in s.upper():
+            s = s.rstrip(";") + " ON CONFLICT (user_id, internship_key) DO NOTHING"
+
+    # Translate INSERT OR REPLACE INTO applications ...
+    elif upper.startswith("INSERT OR REPLACE INTO APPLICATIONS"):
+        s = re.sub(r"(?i)^INSERT\s+OR\s+REPLACE\s+INTO", "INSERT INTO", s, count=1)
+        if "ON CONFLICT" not in s.upper():
+            s = s.rstrip(";") + (
+                " ON CONFLICT (user_id, internship_key) DO UPDATE SET "
+                "category=EXCLUDED.category, status=EXCLUDED.status, source=EXCLUDED.source, "
+                "title=EXCLUDED.title, company=EXCLUDED.company, internship_type=EXCLUDED.internship_type, "
+                "stipend=EXCLUDED.stipend, fee=EXCLUDED.fee, applied_date=EXCLUDED.applied_date, "
+                "recruiter_message=EXCLUDED.recruiter_message, notes=EXCLUDED.notes, updated_at=NOW()"
+            )
+
+    # Translate LIKE to ILIKE for case-insensitive search parity with SQLite
+    s = re.sub(r"\bLIKE\b", "ILIKE", s, flags=re.I)
+    # Translate SQLite `?` placeholders to Postgres `%s`
+    s = s.replace("?", "%s")
+
+    wants_lastrowid = (
+        s.upper().startswith("INSERT INTO ")
+        and "RETURNING " not in s.upper()
+        and "ON CONFLICT" not in s.upper()
+    )
+    if wants_lastrowid:
+        s = s.rstrip(";") + " RETURNING id"
+    return s, wants_lastrowid
+
+
+class _PgCursor:
+    def __init__(self, raw_cur, lastrowid=None):
+        self._cur = raw_cur
+        self.lastrowid = lastrowid
+        self.rowcount = raw_cur.rowcount
+
+    def _wrap(self, row):
+        if row is None:
+            return None
+        cols = [d.name for d in (self._cur.description or [])]
+        return _DualRow(cols, row)
+
+    def fetchone(self):
+        return self._wrap(self._cur.fetchone())
+
+    def fetchall(self):
+        if not self._cur.description:
+            return []
+        cols = [d.name for d in self._cur.description]
+        return [_DualRow(cols, r) for r in self._cur.fetchall()]
+
+
+class _PgConn:
+    """Lightweight sqlite3-compatible wrapper around a psycopg v3 connection."""
+
+    def __init__(self, dsn):
+        import psycopg
+        self._dsn = dsn
+        self._conn = psycopg.connect(dsn, autocommit=False)
+
+    def execute(self, sql, params=()):
+        pg_sql, wants_lastrowid = _translate_sql_to_pg(sql)
+        cur = self._conn.cursor()
+        cur.execute(pg_sql, params or None)
+        last_id = None
+        if wants_lastrowid and cur.description:
+            row = cur.fetchone()
+            if row:
+                last_id = row[0]
+        return _PgCursor(cur, lastrowid=last_id)
+
+    def executescript(self, script):
+        with self._conn.cursor() as cur:
+            cur.execute(script)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
 
 
 def _fernet_instance():
@@ -47,11 +164,15 @@ def decrypt_secret(blob):
 
 def get_db():
     if "db" not in g:
-        conn = sqlite3.connect(current_app.config["DATABASE"], timeout=20)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        g.db = conn
+        url = database_url(current_app.config)
+        if not current_app.config.get("TESTING") and is_postgres(url):
+            g.db = _PgConn(url)
+        else:
+            conn = sqlite3.connect(current_app.config["DATABASE"], timeout=20)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA journal_mode = WAL")
+            g.db = conn
     return g.db
 
 
@@ -62,10 +183,16 @@ def close_db(_exc=None):
 
 
 def init_db():
-    schema = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
     conn = get_db()
+    if isinstance(conn, _PgConn):
+        schema = (Path(__file__).parent / "schema_pg.sql").read_text(encoding="utf-8")
+        conn.executescript(schema)
+        conn.execute("UPDATE users SET is_paid=1 WHERE is_owner=1")
+        conn.commit()
+        return
+
+    schema = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
     conn.executescript(schema)
-    # Safe additive migrations for existing SQLite databases.
     existing_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
     migrations = [
         ("is_paid", "INTEGER NOT NULL DEFAULT 0"),
@@ -76,13 +203,15 @@ def init_db():
     for col, spec in migrations:
         if col not in existing_cols:
             conn.execute(f"ALTER TABLE users ADD COLUMN {col} {spec}")
-    # Owner always has lifetime access.
     conn.execute("UPDATE users SET is_paid=1 WHERE is_owner=1")
     conn.commit()
 
 
-def open_standalone_db(db_path):
+def open_standalone_db(db_path, db_url=None):
     """Open a DB connection outside a Flask request (for the background scheduler)."""
+    url = db_url if db_url is not None else database_url()
+    if is_postgres(url):
+        return _PgConn(url)
     conn = sqlite3.connect(db_path, timeout=20)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -125,7 +254,6 @@ def seed_owner_from_csv(conn, user_id, csv_path):
             if not title and not company:
                 continue
             status = (row.get("Status") or "Tracked").strip()
-            # Normalize legacy labels from CSV cleanly for dashboard counters
             if status.upper() == "LIMIT_REACHED":
                 status = "Company Full"
             key = normalize_key(title, company)
