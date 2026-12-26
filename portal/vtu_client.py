@@ -308,6 +308,18 @@ def run_user_apply_job(conn, user_id, *, trigger_type="manual", dry_run=False, m
     if not user:
         return {"ok": False, "summary": "User not found."}
 
+    if not dry_run and not (user["is_owner"] or user["is_paid"]):
+        return {
+            "ok": False,
+            "status": "payment_required",
+            "checked": 0,
+            "applied": 0,
+            "skipped": 0,
+            "full": 0,
+            "errors": 0,
+            "summary": "Payment required: activate ₹99 one-time Lifetime Access before starting live applications.",
+        }
+
     started_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     run_id = conn.execute(
         "INSERT INTO runs(user_id, trigger_type, status, started_at) VALUES (?,?,?,?)",

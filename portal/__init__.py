@@ -232,7 +232,14 @@ def create_app(config=None):
                         resume_text = extracted
                 except Exception:
                     flash("Could not read uploaded resume file; kept existing resume text.")
-            vtu_email = request.form.get("vtu_email", "").strip()
+            existing_vtu_email = (user["vtu_email"] or "").strip()
+            submitted_vtu_email = request.form.get("vtu_email", "").strip()
+            if existing_vtu_email:
+                vtu_email = existing_vtu_email
+                if submitted_vtu_email and submitted_vtu_email.casefold() != existing_vtu_email.casefold():
+                    flash("Your VTU application email is locked and cannot be changed once set.")
+            else:
+                vtu_email = submitted_vtu_email
             vtu_password = request.form.get("vtu_password", "")
             schedule_enabled = 1 if request.form.get("schedule_enabled") == "on" else 0
             try:
@@ -283,6 +290,9 @@ def create_app(config=None):
     @app.get("/pay")
     @login_required
     def pay_page(user):
+        if user["is_owner"] or user["is_paid"]:
+            flash("Your account already has Lifetime Access — no further payment is required.")
+            return redirect(url_for("dashboard"))
         return render_template(
             "pay.html",
             user=user,

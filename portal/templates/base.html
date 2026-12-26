@@ -13,7 +13,9 @@
     <nav class="nav">
       <a href="{{ url_for('dashboard') }}">Dashboard</a>
       <a href="{{ url_for('settings') }}">Settings &amp; Schedule</a>
+      {% if not user or (not user.is_owner and not user.is_paid) %}
       <a href="{{ url_for('pay_page') }}">Lifetime Plan</a>
+      {% endif %}
       <form method="post" action="{{ url_for('logout') }}" style="margin:0"><button type="submit">Log out</button></form>
     </nav>
     {% else %}

@@ -29,8 +29,8 @@
       {% endfor %}
     </div>
 
-    <label for="vtu_email">VTU InternYet Login Email</label>
-    <input id="vtu_email" type="email" name="vtu_email" value="{{ user.vtu_email }}" placeholder="name.usn@vtu.ac.in">
+    <label for="vtu_email">VTU InternYet Login Email {% if user.vtu_email %}<span class="muted">(locked — cannot be changed once set)</span>{% endif %}</label>
+    <input id="vtu_email" type="email" name="vtu_email" value="{{ user.vtu_email }}" placeholder="name.usn@vtu.ac.in" {% if user.vtu_email %}readonly style="background:#eef2f0;color:#4a5d56;cursor:not-allowed"{% endif %}>
 
     <label for="vtu_password">VTU InternYet Password {% if user.vtu_password_enc %}<span class="muted">(saved &amp; encrypted — leave blank to keep)</span>{% endif %}</label>
     <input id="vtu_password" type="password" name="vtu_password" placeholder="{% if user.vtu_password_enc %}••••••••{% else %}Enter VTU portal password{% endif %}">

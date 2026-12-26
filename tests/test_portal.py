@@ -169,18 +169,46 @@ class PortalTests(unittest.TestCase):
         import hashlib
         import hmac
 
-        # Owner registers first -> automatically paid
+        # Owner registers first -> automatically paid, /pay redirects cleanly
         self._register("owner", "owner@vtu.ac.in", "owner123", "Owner User", "CSE")
-        owner_pay = self.client.get("/pay")
+        owner_pay = self.client.get("/pay", follow_redirects=True)
         self.assertEqual(owner_pay.status_code, 200)
-        self.assertIn(b"already has", owner_pay.data)
+        self.assertIn(b"already has Lifetime Access", owner_pay.data)
 
-        # Friend registers -> unpaid, redirected to /pay on live run
+        # Friend registers -> unpaid, redirected to /pay on live run, direct runner blocked
         self.client.post("/logout")
         self._register("student2", "student2@vtu.ac.in", "stud1234", "Student Two", "CSE")
+        with self.app.app_context():
+            blocked = run_user_apply_job(get_db(), 2, trigger_type="manual")
+            self.assertEqual(blocked["status"], "payment_required")
+            self.assertEqual(blocked["applied"], 0)
         res_run = self.client.post("/run", follow_redirects=False)
         self.assertEqual(res_run.status_code, 302)
         self.assertIn("/pay", res_run.headers["Location"])
+        unpaid_dash = self.client.get("/dashboard")
+        self.assertIn(b"Unlock", unpaid_dash.data)
+
+        # VTU email lock: once saved, it cannot be changed
+        self.client.post("/settings", data={
+            "full_name": "Student Two",
+            "departments": ["CSE"],
+            "types": ["Free", "Stipend"],
+            "vtu_email": "locked@vtu.ac.in",
+            "vtu_password": "pw",
+            "resume_text": "Python developer.",
+        })
+        tamper = self.client.post("/settings", data={
+            "full_name": "Student Two",
+            "departments": ["CSE"],
+            "types": ["Free", "Stipend"],
+            "vtu_email": "other@vtu.ac.in",
+            "resume_text": "Python developer.",
+        }, follow_redirects=True)
+        self.assertIn(b"locked and cannot be changed", tamper.data)
+        self.assertIn(b"readonly", tamper.data)
+        with self.app.app_context():
+            row = get_db().execute("SELECT vtu_email FROM users WHERE id=2").fetchone()
+            self.assertEqual(row["vtu_email"], "locked@vtu.ac.in")
 
         # Razorpay HMAC verification rejects forged signature, accepts valid signature
         with patch.dict(os.environ, {"RAZORPAY_KEY_ID": "rzp_test_123", "RAZORPAY_KEY_SECRET": "test_secret_xyz"}):
@@ -198,6 +226,13 @@ class PortalTests(unittest.TestCase):
             })
             self.assertEqual(good.status_code, 200)
             self.assertTrue(good.get_json()["ok"])
+
+        # After payment confirmed, /pay never asks again and dashboard shows Check & Apply Now
+        after_pay = self.client.get("/pay", follow_redirects=True)
+        self.assertIn(b"no further payment is required", after_pay.data)
+        paid_dash = self.client.get("/dashboard")
+        self.assertIn(b"Check &amp; Apply Now", paid_dash.data)
+        self.assertNotIn(b"Unlock", paid_dash.data)
 
 
 if __name__ == "__main__":
