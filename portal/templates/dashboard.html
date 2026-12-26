@@ -17,6 +17,11 @@
         <button class="btn" type="submit">Check &amp; Apply Now</button>
       </form>
       <a class="btn btn-outline" href="{{ url_for('setup_page') }}">Extension Setup</a>
+      {% if user.is_owner %}
+      <a class="btn btn-soft" href="{{ url_for('admin_chats') }}">Admin Chats{% if unread_admin_chats %} ({{ unread_admin_chats }}){% endif %}</a>
+      {% else %}
+      <a class="btn btn-soft" href="{{ url_for('user_chat') }}">Chat with Admin{% if unread_user_replies %} ({{ unread_user_replies }}){% endif %}</a>
+      {% endif %}
       {% else %}
       <a class="btn" href="{{ url_for('pay_page') }}">Unlock ₹99 to Apply</a>
       {% endif %}

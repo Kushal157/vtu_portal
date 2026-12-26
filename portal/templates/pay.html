@@ -62,7 +62,7 @@
               });
               const vdata = await vres.json();
               if (vres.ok && vdata.ok) {
-                window.location.href = "{{ url_for('dashboard') }}";
+                window.location.href = "{{ url_for('payment_success') }}";
               } else {
                 msg.textContent = vdata.error || 'Payment verification failed.';
               }

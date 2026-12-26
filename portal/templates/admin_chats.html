@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Admin Chats — VTU Apply Portal{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="row" style="margin-bottom:12px">
+    <div>
+      <h1 style="margin:0">Paid Student Chats</h1>
+      <div class="muted">Direct messages from students who unlocked ₹99 Lifetime Access.</div>
+    </div>
+    <a class="btn btn-soft" href="{{ url_for('dashboard') }}">← Back to Dashboard</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Student</th><th>Account ID</th><th>Department</th><th>Last Message</th><th>Unread</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for t in threads %}
+        <tr>
+          <td><strong>{{ t.full_name or t.username }}</strong><div class="muted" style="font-size:12px">{{ t.username }}</div></td>
+          <td><code>{{ t.account_uid }}</code></td>
+          <td>{{ t.department }}</td>
+          <td class="muted">{{ (t.last_body or 'No messages yet')[:80] }}</td>
+          <td>{% if t.unread_cnt %}<span class="badge b-shortlisted">{{ t.unread_cnt }} new</span>{% else %}0{% endif %}</td>
+          <td><a class="btn btn-soft" style="padding:5px 10px;font-size:12px" href="{{ url_for('admin_chat_thread', target_uid=t.id) }}">Open Chat</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">No paid users yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

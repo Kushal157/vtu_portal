@@ -210,10 +210,20 @@ def create_app(config=None):
             "SELECT * FROM runs WHERE user_id=? ORDER BY id DESC LIMIT 8", (user["id"],)
         ).fetchall()
         pending_payments = []
+        unread_admin_chats = 0
+        unread_user_replies = 0
         if user["is_owner"]:
             pending_payments = conn.execute(
                 "SELECT id, username, email, payment_ref FROM users WHERE is_owner=0 AND is_paid=0 AND payment_ref<>'' ORDER BY id DESC"
             ).fetchall()
+            unread_admin_chats = conn.execute(
+                "SELECT count(*) FROM messages WHERE sender_role='user' AND is_read=0"
+            ).fetchone()[0]
+        elif user["is_paid"]:
+            unread_user_replies = conn.execute(
+                "SELECT count(*) FROM messages WHERE user_id=? AND sender_role='admin' AND is_read=0",
+                (user["id"],),
+            ).fetchone()[0]
         stats = user_stats(conn, user["id"])
         return render_template(
             "dashboard.html",
@@ -222,6 +232,8 @@ def create_app(config=None):
             apps=apps,
             runs=runs,
             pending_payments=pending_payments,
+            unread_admin_chats=unread_admin_chats,
+            unread_user_replies=unread_user_replies,
             status_filter=status_filter,
             q=q,
         )
@@ -408,6 +420,117 @@ def create_app(config=None):
         added = seed_owner_from_csv(get_db(), user["id"], csv_path)
         flash(f"Imported {added} new row(s) from {csv_path.name}.")
         return redirect(url_for("dashboard"))
+
+    @app.get("/payment-success")
+    @login_required
+    def payment_success(user):
+        return render_template("payment_success.html", user=user)
+
+    @app.route("/chat", methods=["GET", "POST"])
+    @login_required
+    def user_chat(user):
+        if user["is_owner"]:
+            return redirect(url_for("admin_chats"))
+        if not user["is_paid"]:
+            flash("Activate your ₹99 one-time Lifetime Access to chat with Admin.")
+            return redirect(url_for("pay_page"))
+        conn = get_db()
+        if request.method == "POST":
+            body = request.form.get("body", "").strip()[:2000]
+            if body:
+                now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                conn.execute(
+                    "INSERT INTO messages(user_id, sender_role, body, is_read, created_at) VALUES (?,?,?,?,?)",
+                    (user["id"], "user", body, 0, now_utc),
+                )
+                conn.commit()
+            return redirect(url_for("user_chat"))
+        conn.execute(
+            "UPDATE messages SET is_read=1 WHERE user_id=? AND sender_role='admin' AND is_read=0",
+            (user["id"],),
+        )
+        conn.commit()
+        msgs = conn.execute(
+            "SELECT id, sender_role, body, created_at FROM messages WHERE user_id=? ORDER BY id ASC",
+            (user["id"],),
+        ).fetchall()
+        return render_template("chat.html", user=user, messages=msgs, admin_mode=False, target_user=None)
+
+    @app.get("/admin/chats")
+    @login_required
+    def admin_chats(user):
+        if not user["is_owner"]:
+            abort(403)
+        conn = get_db()
+        threads = conn.execute(
+            """SELECT u.id, u.username, u.full_name, u.department, u.account_uid,
+                      (SELECT count(*) FROM messages m WHERE m.user_id=u.id AND m.sender_role='user' AND m.is_read=0) AS unread_cnt,
+                      (SELECT m.body FROM messages m WHERE m.user_id=u.id ORDER BY m.id DESC LIMIT 1) AS last_body,
+                      (SELECT m.created_at FROM messages m WHERE m.user_id=u.id ORDER BY m.id DESC LIMIT 1) AS last_at
+               FROM users u
+               WHERE u.is_owner=0 AND u.is_paid=1
+               ORDER BY unread_cnt DESC, u.id DESC"""
+        ).fetchall()
+        return render_template("admin_chats.html", user=user, threads=threads)
+
+    @app.route("/admin/chat/<int:target_uid>", methods=["GET", "POST"])
+    @login_required
+    def admin_chat_thread(user, target_uid):
+        if not user["is_owner"]:
+            abort(403)
+        conn = get_db()
+        target = conn.execute("SELECT * FROM users WHERE id=? AND is_owner=0", (target_uid,)).fetchone()
+        if not target:
+            abort(404)
+        if request.method == "POST":
+            body = request.form.get("body", "").strip()[:2000]
+            if body:
+                now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                conn.execute(
+                    "INSERT INTO messages(user_id, sender_role, body, is_read, created_at) VALUES (?,?,?,?,?)",
+                    (target_uid, "admin", body, 0, now_utc),
+                )
+                conn.commit()
+            return redirect(url_for("admin_chat_thread", target_uid=target_uid))
+        conn.execute(
+            "UPDATE messages SET is_read=1 WHERE user_id=? AND sender_role='user' AND is_read=0",
+            (target_uid,),
+        )
+        conn.commit()
+        msgs = conn.execute(
+            "SELECT id, sender_role, body, created_at FROM messages WHERE user_id=? ORDER BY id ASC",
+            (target_uid,),
+        ).fetchall()
+        return render_template("chat.html", user=user, messages=msgs, admin_mode=True, target_user=target)
+
+    @app.get("/api/chat/messages")
+    @login_required
+    def api_chat_messages(user):
+        conn = get_db()
+        if user["is_owner"]:
+            target_uid = request.args.get("user_id", type=int)
+            if not target_uid:
+                return jsonify({"error": "Missing user_id"}), 400
+            conn.execute(
+                "UPDATE messages SET is_read=1 WHERE user_id=? AND sender_role='user' AND is_read=0",
+                (target_uid,),
+            )
+            conn.commit()
+            uid = target_uid
+        else:
+            if not user["is_paid"]:
+                return jsonify({"error": "Payment required."}), 402
+            conn.execute(
+                "UPDATE messages SET is_read=1 WHERE user_id=? AND sender_role='admin' AND is_read=0",
+                (user["id"],),
+            )
+            conn.commit()
+            uid = user["id"]
+        rows = conn.execute(
+            "SELECT id, sender_role, body, created_at FROM messages WHERE user_id=? ORDER BY id ASC",
+            (uid,),
+        ).fetchall()
+        return jsonify({"messages": [dict(r) for r in rows]})
 
     @app.get("/setup")
     @login_required

@@ -387,6 +387,52 @@ class PortalTests(unittest.TestCase):
             rows = get_db().execute("SELECT company FROM applications WHERE user_id=1").fetchall()
             self.assertEqual([r["company"] for r in rows], ["OpenCo"])
 
+    def test_post_payment_portal_and_paid_only_admin_chat(self):
+        # Owner registers first
+        self._register("owner_c", "ownerc@vtu.ac.in", "owner123", "Owner C", "CSE")
+        self.client.post("/logout")
+
+        # Friend registers unpaid -> Chat hidden on dashboard, /chat & /api/chat/messages gated
+        self._register("friend_c", "friendc@vtu.ac.in", "friend123", "Friend C", "CSE")
+        dash_unpaid = self.client.get("/dashboard")
+        self.assertNotIn(b"Chat with Admin", dash_unpaid.data)
+        self.assertEqual(self.client.get("/chat").status_code, 302)
+        self.assertEqual(self.client.get("/api/chat/messages").status_code, 402)
+        self.assertEqual(self.client.get("/admin/chats").status_code, 403)
+        pay_ok_unpaid = self.client.get("/payment-success")
+        self.assertEqual(pay_ok_unpaid.status_code, 200)
+        self.assertIn(b"Confirm Payment ID", pay_ok_unpaid.data)
+
+        # Owner approves friend -> /payment-success unlocks, Chat with Admin appears & works
+        self.client.post("/logout")
+        self.client.post("/login", data={"identifier": "owner_c", "password": "owner123"})
+        self.client.post("/owner/approve/2")
+        self.client.post("/logout")
+
+        self.client.post("/login", data={"identifier": "friend_c", "password": "friend123"})
+        pay_ok_paid = self.client.get("/payment-success")
+        self.assertIn(b"Lifetime Access Unlocked", pay_ok_paid.data)
+        self.assertIn(b"Chat with Admin", pay_ok_paid.data)
+        dash_paid = self.client.get("/dashboard")
+        self.assertIn(b"Chat with Admin", dash_paid.data)
+        self.client.post("/chat", data={"body": "Hi Admin, please help with my CSE apply!"})
+
+        # Owner sees unread count on dashboard + /admin/chats and replies
+        self.client.post("/logout")
+        self.client.post("/login", data={"identifier": "owner_c", "password": "owner123"})
+        owner_dash = self.client.get("/dashboard")
+        self.assertIn(b"Admin Chats (1)", owner_dash.data)
+        admin_inbox = self.client.get("/admin/chats")
+        self.assertIn(b"friend_c", admin_inbox.data)
+        self.client.post("/admin/chat/2", data={"body": "Got it! Checking your CSE setup now."})
+
+        # Friend receives Admin reply on /chat without exposing owner name
+        self.client.post("/logout")
+        self.client.post("/login", data={"identifier": "friend_c", "password": "friend123"})
+        chat_page = self.client.get("/chat")
+        self.assertIn(b"Got it! Checking your CSE setup now.", chat_page.data)
+        self.assertNotIn(b"Owner C", chat_page.data)
+
 
 if __name__ == "__main__":
     unittest.main()

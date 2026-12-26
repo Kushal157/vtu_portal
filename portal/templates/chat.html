@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{% if admin_mode %}Chat with {{ target_user.username }}{% else %}Chat with Admin{% endif %} — VTU Apply Portal{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px;margin:0 auto">
+  <div class="row" style="margin-bottom:12px">
+    <div>
+      {% if admin_mode %}
+      <h1 style="margin:0">Chat with {{ target_user.full_name or target_user.username }}</h1>
+      <div class="muted" style="font-size:13px">
+        ID: <code>{{ target_user.account_uid }}</code> · Dept: <strong>{{ target_user.department }}</strong> · Types: <strong>{{ target_user.internship_types }}</strong>
+      </div>
+      {% else %}
+      <h1 style="margin:0">Chat with Admin</h1>
+      <div class="muted" style="font-size:13px">Direct support for auto-apply setup, department matching, and extension help.</div>
+      {% endif %}
+    </div>
+    <a class="btn btn-soft" href="{{ url_for('admin_chats') if admin_mode else url_for('dashboard') }}">← Back</a>
+  </div>
+
+  <div id="chat-box" style="background:#f5f8f6;border:1px solid var(--border);border-radius:12px;padding:14px;height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:10px">
+    {% for m in messages %}
+      {% set mine = (admin_mode and m.sender_role == 'admin') or (not admin_mode and m.sender_role == 'user') %}
+      <div style="align-self:{% if mine %}flex-end{% else %}flex-start{% endif %};max-width:78%;background:{% if mine %}#164f43;color:#fff{% else %}#fff;color:#152b24;border:1px solid #d6e2db{% endif %};padding:9px 12px;border-radius:12px;font-size:14px">
+        <div style="font-size:11px;opacity:.75;margin-bottom:3px">
+          {% if m.sender_role == 'admin' %}Admin{% else %}{{ target_user.username if admin_mode else 'You' }}{% endif %} · {{ m.created_at }} UTC
+        </div>
+        <div style="white-space:pre-wrap">{{ m.body }}</div>
+      </div>
+    {% else %}
+      <div class="muted" style="margin:auto;text-align:center">No messages yet. Say hello to start the conversation!</div>
+    {% endfor %}
+  </div>
+
+  <form method="post" style="display:flex;gap:8px;margin-top:12px">
+    <input type="text" name="body" required maxlength="2000" placeholder="Type your message..." autocomplete="off" style="flex:1">
+    <button class="btn" type="submit">Send</button>
+  </form>
+</div>
+
+<script>
+  const box = document.getElementById('chat-box');
+  box.scrollTop = box.scrollHeight;
+  const adminMode = {{ 'true' if admin_mode else 'false' }};
+  const pollUrl = adminMode
+    ? "{{ url_for('api_chat_messages', user_id=target_user.id) if admin_mode else '' }}"
+    : "{{ url_for('api_chat_messages') }}";
+  let lastCount = {{ messages|length }};
+  setInterval(async () => {
+    try {
+      const r = await fetch(pollUrl);
+      if (!r.ok) return;
+      const data = await r.json();
+      if ((data.messages || []).length !== lastCount) {
+        window.location.reload();
+      }
+    } catch (_) {}
+  }, 6000);
+</script>
+{% endblock %}

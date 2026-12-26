@@ -64,11 +64,22 @@ CREATE TABLE IF NOT EXISTS public.runs (
     finished_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS public.messages (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    sender_role TEXT NOT NULL CHECK (sender_role IN ('user','admin')),
+    body TEXT NOT NULL,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_apps_user_status ON public.applications (user_id, status);
 CREATE INDEX IF NOT EXISTS idx_runs_user_started ON public.runs (user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_user_id ON public.messages (user_id, id);
 
 -- Enable Row Level Security on all public tables with no anon/authenticated policies
 -- so Supabase Data API never exposes portal data; only the backend Postgres connection accesses it.
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.applications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;

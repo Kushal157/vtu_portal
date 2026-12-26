@@ -13,6 +13,11 @@
     <nav class="nav">
       <a href="{{ url_for('dashboard') }}">Dashboard</a>
       <a href="{{ url_for('setup_page') }}">Extension Setup</a>
+      {% if user and user.is_owner %}
+      <a href="{{ url_for('admin_chats') }}">Admin Chats</a>
+      {% elif user and user.is_paid %}
+      <a href="{{ url_for('user_chat') }}">Chat with Admin</a>
+      {% endif %}
       <a href="{{ url_for('settings') }}">Settings &amp; Schedule</a>
       {% if not user or (not user.is_owner and not user.is_paid) %}
       <a href="{{ url_for('pay_page') }}">Lifetime Plan</a>
